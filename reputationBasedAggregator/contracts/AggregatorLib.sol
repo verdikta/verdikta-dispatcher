@@ -303,7 +303,10 @@ library AggregatorLib {
     /// @dev 64 lowercase hex chars, no prefix (the reveal request's "2:<commit hash>")
     error BadJury();
 
-    /// @dev The jury rules, per request (item 15): K >= M >= N >= P >= 1, N <= 40 (the N-th reveal finalizes,
+    /// @dev The jury rules, per request (item 15): K >= M >= N >= P >= 1, 2M > K (more than half of the
+    ///      seats are promoted: a jury that needs only a few of many commits is no jury of K, and with the
+    ///      no-commit rule's 2 x commits >= K it means a round can only charge its silent seats when at
+    ///      least half of all seats committed; review 2026-11-28), N <= 40 (the N-th reveal finalizes,
     ///      and at 20 outcomes clustering 40 reveals is ~8M gas), P >= 2 unless N = 1 (the cluster holds at
     ///      least the closest pair, and the escrow covers bonusMultiplier x P bonuses), K at most maxJury and
     ///      the keeper's shortlist (a larger K would fill with repeats from a full pool), and a timeout above
@@ -315,7 +318,7 @@ library AggregatorLib {
     function checkJury(uint8 K, uint8 M, uint8 N, uint8 P, uint40 timeout, uint40 tPlus, uint8 maxJury, uint40 maxTimeout,
         uint256 shortlist) public pure
     {
-        if (!(K >= M && M >= N && N >= P && N >= 1 && N <= 40 && (P >= 2 || N == 1) && P >= 1) || K > maxJury
+        if (!(K >= M && 2 * uint256(M) > K && M >= N && N >= P && N >= 1 && N <= 40 && (P >= 2 || N == 1) && P >= 1) || K > maxJury
             || K > shortlist || timeout <= tPlus || timeout > maxTimeout || timeout > MAX_TIMEOUT) revert BadJury();
     }
 

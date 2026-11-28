@@ -141,6 +141,7 @@ The function keeps its historical name. It is `payable`: the ETH travels with th
 The request reverts with `BadJury()` (from `AggregatorLib.checkJury`) unless all of these hold:
 
 - K ≥ M ≥ N ≥ P ≥ 1;
+- 2M > K: more than half of the seats are promoted. A jury that needs only a few of many commits is no jury of K, and together with the no-commit rule (a round that fails for lack of commits charges its silent, dispatched seats only when at least half of the K seats committed) it means a requester cannot shape a jury in which a few junk commits charge everyone else. Before 2026-11-28 the rule counted against M, which is the requester's: at K = 50, M = 2 one commit charged the other 49 seats;
 - N ≤ 40 (the N-th reveal pays for clustering; at 20 outcomes, 40 reveals cost about 8M gas, measured at optimizer runs 200);
 - P ≥ 2, unless N = 1 (a cluster holds at least the closest pair);
 - K ≤ `maxJury()` (50) and K ≤ the keeper's `shortlistSize()` (60);
@@ -785,7 +786,7 @@ For the full accounting see [Fee Mechanisms](../advanced/fees.md).
 
 ### Common Issues
 
-**`BadJury()`**: check K ≥ M ≥ N ≥ P ≥ 1, N ≤ 40, P ≥ 2 unless N = 1, K ≤ `maxJury()` and ≤ the keeper's `shortlistSize()`, and `tPlus()` < timeout ≤ `maxTimeout()` and ≤ 1 day (86,400 s).
+**`BadJury()`**: check K ≥ M ≥ N ≥ P ≥ 1, 2M > K, N ≤ 40, P ≥ 2 unless N = 1, K ≤ `maxJury()` and ≤ the keeper's `shortlistSize()`, and `tPlus()` < timeout ≤ `maxTimeout()` and ≤ 1 day (86,400 s).
 
 **`InsufficientPayment()`**
 ```javascript

@@ -809,14 +809,16 @@ contract ReputationAggregator is Ownable, ReentrancyGuardTransient, Pausable {
             uint8 code;
             if (ph == PH_COMMIT) {
                 // -400 only to a slot that was DISPATCHED and did not commit, only if the round failed for
-                // lack of commits (not for want of a closeCommits call), and only if at least half of M
-                // committed. Fewer commits do not show the job could be done: with none, or a handful,
-                // the failure is the request's (evidence honest arbiters refuse or cannot fetch, maybe
-                // with a lone colluding commit, whose hash is never opened) or the network's (a shared
-                // outage), not the jurors'. Review 2026-11-26 #7. Downtime is the health calls' to catch.
-                // 2 * commits >= M implies commits >= 1 (M >= 1).
+                // lack of commits (not for want of a closeCommits call), and only if at least half of
+                // the K seats committed. Fewer commits do not show the job could be done: with none, or
+                // a handful, the failure is the request's (evidence honest arbiters refuse or cannot
+                // fetch, maybe with a few colluding commits, whose hashes are never opened) or the
+                // network's (a shared outage), not the jurors'. Review 2026-11-26 #7. Half of K, not of
+                // M: M is the requester's, and at K = 50, M = 2 one junk commit charged the other 49
+                // seats (review 2026-11-28; checkJury also requires 2M > K). Downtime is the health
+                // calls' to catch. 2 * commits >= K implies commits >= 1 (K >= 1).
                 uint256 commits = r.commits;
-                if (f & (S_DISPATCHED | S_COMMITTED) == S_DISPATCHED && commits < r.M && 2 * commits >= r.M) {
+                if (f & (S_DISPATCHED | S_COMMITTED) == S_DISPATCHED && commits < r.M && 2 * commits >= r.K) {
                     code = T_NOCOMMIT_FAILED;
                 }
             } else if (ph == PH_CLOSING) {

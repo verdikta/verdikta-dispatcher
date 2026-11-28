@@ -34,7 +34,7 @@ Only the round's jurors are scored, once per jury slot. At settlement the aggreg
 | … **far** (more than 3 spreads) | | **−200** (`major`) |
 | Promoted, no reveal, round still finished | **−200** (`major`) | |
 | Promoted, no reveal, **round failed** | **−500** (`fail`) | |
-| No commit (the slot was dispatched), and the **round failed for lack of commits** though at least half of M committed | **−400** (`nocommit`) | |
+| No commit (the slot was dispatched), and the **round failed for lack of commits** though at least half of the K seats committed | **−400** (`nocommit`) | |
 | Anything else: committing, speed, not being promoted | 0 | 0 |
 
 The **spread** is `max(1.4826 × MAD, spreadFloor)`, where MAD is the median of each counted reveal's distance from the coordinate-wise median (for a vector, its largest coordinate deviation), and `spreadFloor` is 30,000 on the 0 to 1,000,000 scale (3 points). The median and spread are stored at finalization, so a late reveal is classed on arrival against the same median.

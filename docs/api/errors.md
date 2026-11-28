@@ -17,7 +17,7 @@ These come from `requestAIEvaluationWithApproval(...)`.
 |-------|---------|---------|
 | `KeeperNotSet()` | `keeper() == address(0)` | No ReputationKeeper is configured (`setContracts`) |
 | `BadInput()` | Declared in `AggregatorLib` (`buildCommitPayload`): no CIDs, more than 10, a CID over 100 bytes, or an addendum over 1,000 bytes | The query payload is out of bounds |
-| `BadJury()` | Declared in `AggregatorLib` (`checkJury`). The jury breaks one of: K ≥ M ≥ N ≥ P ≥ 1; N ≤ 40; P ≥ 2 unless N = 1; K ≤ `maxJury()`; K ≤ the keeper's `shortlistSize()`; `tPlus()` < timeout ≤ `maxTimeout()`; timeout ≤ 1 day (86,400 s, `AggregatorLib.MAX_TIMEOUT`, whatever `maxTimeout()` says) | The requested jury is not allowed. All limits are read at request time |
+| `BadJury()` | Declared in `AggregatorLib` (`checkJury`). The jury breaks one of: K ≥ M ≥ N ≥ P ≥ 1; 2M > K (more than half of the seats are promoted); N ≤ 40; P ≥ 2 unless N = 1; K ≤ `maxJury()`; K ≤ the keeper's `shortlistSize()`; `tPlus()` < timeout ≤ `maxTimeout()`; timeout ≤ 1 day (86,400 s, `AggregatorLib.MAX_TIMEOUT`, whatever `maxTimeout()` says) | The requested jury is not allowed. All limits are read at request time |
 | `BadInput()` | Declared in the aggregator: `estimatedBaseCost >= min(maxFee, maxOracleFee())`, `alpha > 1000`, `maxFeeBasedScalingFactor` outside 1..65,535, or a prepay above 2^88 − 1 wei | A fee or weighting parameter is out of bounds |
 | `InsufficientPayment()` | `msg.value` plus the caller's `ethOwed` credit is below `maxTotalFee(maxFee, minFee, withBeacons, K, P)` | Send the missing ETH. Credit covers only what `msg.value` does not |
 | `EnforcedPause()` | The owner has called `pause()` | Inherited from OpenZeppelin `Pausable`. Only new requests stop |

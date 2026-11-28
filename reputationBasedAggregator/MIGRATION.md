@@ -159,7 +159,7 @@ Behaviour BountyEscrow must allow for:
   credit untouched, and an overpayment returns to credit.
 - **Fees per class.** The fee per class must stay at or below `maxOracleFee()`. K/M/N/P and the
   timeout are the bounty's (its class preset), passed with every request; one aggregator serves every
-  class. The request reverts (`BadJury`, from AggregatorLib) unless K >= M >= N >= P >= 1, N <= 40,
+  class. The request reverts (`BadJury`, from AggregatorLib) unless K >= M >= N >= P >= 1, 2M > K, N <= 40,
   P >= 2 unless N = 1, K <= `maxJury()` and the keeper's `shortlistSize()`, and T+ < timeout <=
   `maxTimeout()` and <= 1 day (`AggregatorLib.MAX_TIMEOUT`, whatever `maxTimeout()` says).
 - **A thin pool repeats arbiters.** With fewer than K eligible, the jury fills with repeats (slot k
