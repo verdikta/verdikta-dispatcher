@@ -19,7 +19,8 @@
 
       --keeper      ReputationKeeper address (default: the hardhat-deploy deployment, if any)
       --from-block  where to start reading ArbiterRegistered events (default: the deployment's block, else 0)
-      --budget      compact()'s budget per class per run (default 50)
+      --budget      compact()'s budget per call (default 50)
+      --rounds      most compact() calls per class per run (default 40)
       --send        send the transactions (default: report only)
     Exit code 2 when a class needs attention (slots above maxScan, or anything to evict or compact)
     and --send was not given, so a cron job can alert on it.
@@ -65,7 +66,7 @@ async function confirmEvictable(keeper, candidates) {
   return out;
 }
 
-async function tidy({ keeper, keys, now, budget = 50, send = false, log = console.log }) {
+async function tidy({ keeper, keys, now, budget = 50, rounds = 40, send = false, log = console.log }) {
   const r = await readClasses(keeper, keys, now);
   const evictable = await confirmEvictable(keeper, r.evictable);
   let attention = evictable.length > 0;
@@ -84,10 +85,19 @@ async function tidy({ keeper, keys, now, budget = 50, send = false, log = consol
     sent++;
     log(`evicted ${e.key}`);
   }
+  // compact() does a bounded amount of work per call and resumes where it stopped, so a class with
+  // many holes takes several calls; what is left after them is moved arbiters' old slots (ghosts)
+  // still inside their day, which only the next run can clear.
   for (const [cls, s] of r.classes) {
     if (s.slots === s.listed && !evictable.some((e) => e.classes.includes(cls))) continue;
-    await (await keeper.compact(cls, budget)).wait();
-    sent++;
+    for (let round = 0; round < rounds; round++) {
+      await (await keeper.compact(cls, budget)).wait();
+      sent++;
+      const now_ = await keeper.classStats(cls);
+      const left = Number(now_.slots) - Number(now_.listed);
+      if (left === 0) break;
+      if (left <= Number(now_.ghosts) && round > 0) break;      // only ghosts waiting out their day
+    }
   }
   if (Number(await keeper.registrySlots()) !== Number(await keeper.registryLength())) {
     await (await keeper.compactRegistry(budget)).wait();
@@ -117,7 +127,7 @@ async function main() {
   }
   const now = (await ethers.provider.getBlock("latest")).timestamp;
   const send = args.includes("--send");
-  const r = await tidy({ keeper, keys: [...keys], now, budget: Number(opt("budget", 50)), send });
+  const r = await tidy({ keeper, keys: [...keys], now, budget: Number(opt("budget", 50)), rounds: Number(opt("rounds", 40)), send });
   if (r.attention && !send) process.exitCode = 2;
 }
 

@@ -92,6 +92,82 @@ describe("ReputationKeeper: dense lists, eviction (review 2026-11-27, item 1)", 
     });
   });
 
+  describe("compaction always makes progress (review 2026-11-28)", () => {
+    it("junk keys exited from the back of the list forward: the list still closes, at the runbook's budget", async () => {
+      // Exits in descending slot order push thousands of holes that must wait for the trim to the front
+      // of the free list and the few fillable ones to its end. compact() used to restart at the front
+      // on every call and look at the same waiting holes: the list stayed 3,016 slots for 20 arbiters.
+      const N = 700;
+      const junk = await H.registerArbiters(core, N, { jobsPerOperator: N });   // 12 honest first, then the junk
+      const late = await H.registerArbiters(core, 4);                           // honest arbiters behind the junk
+      for (const j of junk) await keeper.requestExit(j.key);
+      await time.increase(2 * DAY + 10);
+      for (let i = N - 1; i >= 0; i--) await keeper.completeExit(junk[i].key);  // from the back forward
+      const honest = [...arbs, ...late].map((a) => a.key).sort();
+      const before = await stats();
+      expect(before[1]).to.equal(16);
+      expect(before[0]).to.be.greaterThan(600);
+      let days = 0;
+      while ((await stats())[0] > 16 && days < 4) {
+        await time.increase(DAY + 1);
+        days++;
+        for (let r = 0; r < 25 && (await stats())[0] > 16; r++) await keeper.compact(1, 50);
+        // while the list is longer than one walk (maxScan 400) a draw meets only some of them, never one twice
+        const met = await eligibleSet(await at());
+        expect(new Set(met).size, `day ${days}`).to.equal(met.length);
+        for (const k of met) expect(honest).to.include(k);
+      }
+      expect(await stats(), `after ${days} day(s)`).to.deep.equal([16, 16, 0]);
+      expect([...(await eligibleSet(await at()))].sort()).to.deep.equal(honest);
+    });
+
+    it("scripts/tidy-classes.js --send closes the same list in a few daily runs", async () => {
+      const { tidy } = require("../scripts/tidy-classes");
+      const N = 500;
+      const junk = await H.registerArbiters(core, N, { jobsPerOperator: N });
+      const late = await H.registerArbiters(core, 4);
+      for (const j of junk) await keeper.requestExit(j.key);
+      await time.increase(2 * DAY + 10);
+      for (let i = N - 1; i >= 0; i--) await keeper.completeExit(junk[i].key);
+      const keys = [...arbs, ...late].map((a) => a.key);
+      let runs = 0;
+      while ((await stats())[0] > 16 && runs < 4) {
+        await time.increase(DAY + 1);
+        runs++;
+        await tidy({ keeper, keys, now: await time.latest(), send: true, log() {} });
+      }
+      expect(await stats(), `after ${runs} daily run(s)`).to.deep.equal([16, 16, 0]);
+      for (let i = 0; i < 20; i++) expect(new Set(await jury(6, seedOf(i), await at())).size).to.equal(6);
+    });
+
+    it("the answer that lists an arbiter in five classes fits the node's health job (gas limit 1,500,000)", async () => {
+      // arbiter/chainlink-node/healthJobSpec submits rotateChain with a fixed gas limit. The answer that
+      // ends a head-0 registration's freeze, or brings an evicted arbiter back, joins every class list:
+      // about 95k gas a class on top of an ordinary answer's 124k. The limit was 300,000.
+      const JOB_GAS_LIMIT = 1_500_000n;
+      for (const c of [2, 3, 4, 5]) await H.registerArbiters(core, 3, { cls: c });
+      const op = arbs[0];
+      const jobId = ethers.zeroPadValue(ethers.toBeHex(4242), 32);
+      await keeper.registerArbiter(op.opAddr, jobId, H.FEE, [1, 2, 3, 4, 5], ethers.ZeroHash);
+      const key = await keeper.keyOf(op.opAddr, jobId);
+      const ch = H.makeChain();
+      const send = async (v) => (await (await keeper.connect(op.node).rotateChain(key, v, v)).wait()).gasUsed;
+      await send(ch.head);                       // the re-sync
+      await send(ch.next());                     // sends the call a re-sync waits for
+      const listing = await send(ch.next());     // answers it: listed in five classes
+      expect(await keeper.isListed(key)).to.equal(true);
+      await keeper.sendHealthCalls([key]);
+      await time.increase(61 + 2 * DAY + 10);
+      await keeper.evict(key);
+      const back = await send(ch.next());        // the evicted arbiter returns
+      expect(await keeper.isListed(key)).to.equal(true);
+      for (const g of [listing, back]) {
+        expect(g).to.be.greaterThan(300_000n);   // the old limit could not hold it
+        expect(g * 3n).to.be.lessThan(JOB_GAS_LIMIT * 2n);   // at most two thirds of the job's limit
+      }
+    });
+  });
+
   describe("eviction", () => {
     it("a paused arbiter is evictable after evictAfter (2 days), not before; it returns when it unpauses", async () => {
       const a = arbs[4];

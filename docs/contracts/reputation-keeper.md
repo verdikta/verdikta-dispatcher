@@ -377,9 +377,28 @@ function compactRegistry(uint256 budget) external
   `test/keeper.lists.test.js` checks this with random sequences of registrations, pauses, exits,
   evictions, returns and compaction: the jury, the beacon pick and the pool payee as of an earlier
   block never change, and a draw as of now meets every eligible arbiter exactly once.
+- **`compact` always makes progress.** It does a bounded amount of work per call (`budget`) and
+  resumes its pass over the keeper's list of holes where the last call stopped, so repeated calls
+  close any list whatever order its holes were made in. (Until 2026-11-28 each call restarted at
+  the front: junk keys exited from the back of a list forward left the holes that must wait at the
+  front, and compaction stalled with the list thousands of slots long.) Only holes among the first
+  `listed` slots are filled; the rest are trimmed off the end once the arbiters behind them have
+  moved and their old slots have aged out.
 - **Cost.** While a class has a move on record (or a ghost not yet cleared), each visit of a draw
   reads one more storage word: about 6% more selection gas at K = 50 on a 300-arbiter class.
-  `completeExit` costs about 0.36M gas (it was 0.13M).
+  Joining and leaving cost per class: `completeExit` about 0.36M gas for one class and up to about
+  0.86M for five (it was 0.13M); `evict` 0.18M to 0.41M.
+- **The health answer that lists an arbiter costs more than an ordinary one.** The first answered
+  call after a registration with head 0, and the answer that brings an evicted arbiter back, join
+  one list per class: about 226k gas for one class, 319k for two, 600k for five (645k returning),
+  against 124k for an ordinary answer. The node's health job (`chainlink-node/healthJobSpec` in
+  verdikta-arbiter) therefore submits with a gas limit of 1,500,000; at 300,000 an arbiter in two
+  or more classes was never listed. `test/keeper.lists.test.js` holds the five-class case under
+  two thirds of that limit.
+- **Do not raise `callDeadline` while requests are open.** Freezes and evictions read it live, so
+  raising it can make an arbiter that is unlisted (registered with head 0, or evicted as frozen)
+  count as not frozen before it has rejoined its lists. Lower it freely; raise it only in a quiet
+  period.
 - **What it does not stop.** An operator that keeps stake locked in keys that are listed but never
   eligible (paused, then unpaused and paused again before each eviction; or priced above every
   request's fee ceiling) still costs draws visits for as long as the stake stays. That needs
@@ -389,7 +408,9 @@ function compactRegistry(uint256 budget) external
 #### Runbook: keeping the lists dense
 
 `scripts/tidy-classes.js` reads every class's `classStats`, lists the arbiters that can be evicted
-now, and with `--send` evicts them and compacts each class and the registry. It needs no role and
+now, and with `--send` evicts them and compacts each class and the registry, calling `compact`
+repeatedly (`--rounds`, default 40 calls of `--budget` 50) until only slots still inside their day
+are left. After a mass exit a list is fully closed in two or three daily runs. It needs no role and
 moves no funds: run it from any funded account, daily (or from a cron job, which can alert on exit
 code 2: something to evict or compact, or a class longer than `maxScan`).
 

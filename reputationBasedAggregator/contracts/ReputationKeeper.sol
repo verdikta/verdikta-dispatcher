@@ -150,6 +150,7 @@ contract ReputationKeeper is Ownable {
         uint32 live;                          // keys in the list
         uint32 coolHead;
         uint32 ghosts;                        // ghosts not cleared yet
+        uint32 freeAt;                        // where _compact's pass over `free` resumes
     }
     uint8 private constant ARRIVED = 1;
     uint8 private constant GHOST = 2;
@@ -434,26 +435,25 @@ contract ReputationKeeper is Ownable {
         if (t > 0) _pushLen(L.len, len);
     }
 
-    /// @dev close up to `budget` holes by moving keys from the end (and tidy with the same budget). One
-    ///      pass from the end of the list: a hole at or after the last key that can move is left for the trim.
+    /// @dev close up to `budget` holes by moving keys from the end (and tidy with the same budget). Only
+    ///      holes among the first `live` slots are filled (a dense list ends there); a hole further back
+    ///      stays in `free` until the trim takes it. The pass over `free` RESUMES where the last call
+    ///      stopped (freeAt) and wraps, so every call makes progress whatever the order of `free`: each
+    ///      entry looked at is taken (a move), dropped (stale) or stepped over. Starting at 0 every time
+    ///      let holes that must wait fill the front of `free` and stall compaction for good (exits in
+    ///      descending slot order put them there; review 2026-11-28).
     function _compact(SlotList storage L, uint256 budget) internal {
         _tidy(L, budget);
         uint256 i = L.slots.length;
         uint256 steps = 8 * budget;
         uint256 n = L.free.length;
-        // Each free entry is looked at once: taken (a move), dropped (stale), or kept for later.
-        // Only holes among the first `live` slots are filled (a dense list ends there); later ones wait
-        // for the trim.
-        uint256 at;
+        uint256 at = L.freeAt;
         uint256 looks = 8 * budget;
-        for (uint256 moved = 0; at < n && moved < budget && steps > 0 && looks > 0; looks--) {
+        for (uint256 moved = 0; n > 0 && moved < budget && steps > 0 && looks > 0; looks--) {
+            if (at >= n) at = 0;
             uint256 f = L.free[at];
             bool drop = f >= L.slots.length || L.slots[f] != bytes32(0);     // stale: trimmed, or filled since
-            if (!drop && f >= L.live) {
-                at++;
-                continue;
-            }
-            if (!drop) {
+            if (!drop && f < L.live) {
                 uint256 before = i;
                 (drop, i) = _fill(L, f, i, steps);
                 steps -= before - i < steps ? before - i : steps;
@@ -467,6 +467,7 @@ contract ReputationKeeper is Ownable {
                 at++;
             }
         }
+        L.freeAt = uint32(at);
     }
 
     /// @notice Close holes in a class list (anyone; `budget` bounds the work). Exits and evictions close
