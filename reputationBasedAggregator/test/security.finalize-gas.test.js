@@ -24,7 +24,7 @@ describe("security review (agg): finalizing-reveal gas", function () {
     const slots = Object.keys(r.slots).map(Number);
     // colluders reveal 20 values; the honest a one-number answer
     const bad = new Set(slots.slice(0, colluders));
-    const big = Array.from({ length: 20 }, (_, i) => BigInt(1e34) - BigInt(i));
+    const big = Array.from({ length: 20 }, (_, i) => 10n ** 12n - BigInt(i));
     for (const s of slots) await drv.commit(r, s, bad.has(s) ? big : [BigInt(600_000 + s)]);
     if (!r.closing) { await time.increase(156); await drv.closeCommits(r); }
     await drv.promote(r);

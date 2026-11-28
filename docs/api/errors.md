@@ -54,7 +54,7 @@ The request first settles due rounds. A revert in the request undoes that too.
 | Error | Trigger | Meaning |
 |-------|---------|---------|
 | `InvalidConfig()` | `setLimits` with `maxJury_ == 0`, `tPlus_ == 0` or `maxTimeout_ <= tPlus_` | A `maxTimeout_` above one day is accepted, but `checkJury` caps every request's timeout at one day, so no request can use more |
-| `InvalidConfig()` | `setParams` with `bonusMult > 20`, `dispatchGas_` outside 100,000..2,000,000, or `spreadFloor_ > 1e34` | `settlePerReq` and `maxOracleFee_` are not checked; `settlePerReq = 0` turns settlement by requests off |
+| `InvalidConfig()` | `setParams` with `bonusMult > 20`, `dispatchGas_` outside 100,000..2,000,000, or `spreadFloor_ > 1e12` (the reveal cap) | `settlePerReq` and `maxOracleFee_` are not checked; `settlePerReq = 0` turns settlement by requests off |
 | `InvalidConfig()` | `setRewards` with `revealWindow_ == 0` | |
 | `InvalidConfig()` | `setContracts` with a zero keeper | A zero beacon address is allowed and turns beacons off |
 | `OwnableUnauthorizedAccount(address)` | An owner-only function from another address | Inherited from OpenZeppelin `Ownable` |

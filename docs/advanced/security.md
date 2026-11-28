@@ -84,8 +84,8 @@ sent as the commit word, and the reveal carries `response` with the CID field `c
 - **An arbiter chooses its own salt, so only the hash stops it opening one commit two ways.** v1's commit was the first 16 bytes of a SHA-256 without the round: a collision found once offline (about 2^64 hashes) could be reused in every round to reveal whichever answer suited after seeing the others. Including `aggId` makes a collision useful for one round only, and the full 32 bytes put one out of reach (about 2^128).
 - **The operator address** in the hash stops an arbiter copying another's commit.
 - **Commits are hidden** until promotion, and promoted arbiters are drawn at random from all commits, so committing first wins nothing.
-- **A bad reveal is ignored silently**: wrong hash, malformed `cid:salt`, more than 20 values, a CID longer than 133 bytes, or a second reveal. It uses up that juror's single reveal request: there is no retry. Only `RevealReceived` is emitted, for accepted reveals.
-- **Scores are capped** at 1e34 per value, and at most 20 values per reveal, so aggregation cannot overflow.
+- **A bad reveal is ignored silently**: wrong hash, malformed `cid:salt`, a CID longer than 133 bytes, or a second reveal (a long answer is not a bad reveal: it is cut to the round's limit). It uses up that juror's single reveal request: there is no retry. Only `RevealReceived` is emitted, for accepted reveals.
+- **Scores are capped** at 1e12 per value, and an answer is cut to 20, 6 or 1 values by the round's N (at most 13, at most 27, above), so aggregation cannot overflow and the finalizing reveal's gas is bounded (under 3.3M).
 
 ## Collusion and Jury Size
 

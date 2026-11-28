@@ -1127,15 +1127,16 @@ describe("ReputationAggregator flow (items 14, 9 and 11)", function () {
       expect([...(await scoring.bestCluster(d, 2))]).to.deep.equal([false, true, true, false, false]);
     });
 
-    it("limits: the library refuses values above 1e34 or more than 20; the owner can't set a floor above 1e34 (N above 40: the request's jury)", async () => {
+    it("limits: the library refuses values above 1e34 or more than 20; the owner can't set a floor above the aggregator's cap, 1e12 (N above 40: the request's jury)", async () => {
       const { scoring } = core;
       await expect(scoring.bestCluster([[MAX + 1n], [0n], [1n]], 2)).to.be.revertedWithCustomError(scoring, "OutOfRange");
       await expect(scoring.classify([[0n, MAX + 1n], [0n, 0n]], 0)).to.be.revertedWithCustomError(scoring, "OutOfRange");
       await expect(scoring.bestCluster([Array(21).fill(0n), Array(21).fill(1n)], 2)).to.be.revertedWithCustomError(scoring, "OutOfRange");
       await expect(scoring.aggregate([[1n], [2n]], 2, 0, seedOf(1), [0])).to.be.revertedWithCustomError(scoring, "LengthMismatch");
       const p = [await agg.bonusMultiplier(), await agg.settlePerRequest(), await agg.dispatchGas(), 0, await agg.maxOracleFee()];
-      await expect(agg.setParams(p[0], p[1], p[2], MAX + 1n, p[4])).to.be.revertedWithCustomError(agg, "InvalidConfig");
-      await agg.setParams(p[0], p[1], p[2], MAX, p[4]);
+      const CAP = 10n ** 12n;      // the aggregator clamps reveals to it; the library's own bound is wider
+      await expect(agg.setParams(p[0], p[1], p[2], CAP + 1n, p[4])).to.be.revertedWithCustomError(agg, "InvalidConfig");
+      await agg.setParams(p[0], p[1], p[2], CAP, p[4]);
     });
 
     it("two identical extreme reveals do not pull the cluster away from an honest majority (item 10)", async () => {

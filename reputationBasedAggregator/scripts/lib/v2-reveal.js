@@ -18,9 +18,11 @@ const CODER = ethers.AbiCoder.defaultAbiCoder();
 const lc = (s) => String(s || "").toLowerCase();
 
 // ReputationAggregator constants
-const MAX_LIKELIHOOD_LENGTH = 20;
+const MAX_LIKELIHOOD_LENGTH = 20;             // the longest answer kept at all (N <= 13)
+/** The longest answer the aggregator keeps for a round of N counted reveals (_maxLen); a longer reveal is cut, not refused. */
+const maxLen = (N) => (N <= 13 ? 20 : N <= 27 ? 6 : 1);
 const MAX_REVEAL_CID_LENGTH = 133;           // MAX_CID_LENGTH (100) + ":" + 32 hex salt
-const MAX_SCORE = 10n ** 34n;                // larger scores are clamped, not rejected
+const MAX_SCORE = 10n ** 12n;                // larger scores are clamped, not rejected (1e34 until 2026-11-28)
 const SLOT_FLAGS = { DISPATCHED: 1, COMMITTED: 2, PROMOTED: 4, REVEALED: 8, COUNTED: 16 };
 const PHASES = { 1: "DRAW", 2: "BEACON", 3: "COMMIT", 4: "CLOSING", 5: "REVEAL", 6: "FINAL", 7: "SETTLED", 8: "FAILED", 9: "CANCELLED" };
 const SKIP_REASONS = { 1: "owner() failed", 2: "commit dispatch reverted", 3: "reveal dispatch reverted", 4: "keeper call reverted" };
@@ -82,14 +84,14 @@ const isCommitShaped = (scores, cid) => scores.length === 1 && ethers.toUtf8Byte
 
 /**
  * The aggregator's static reveal checks, in its order (fulfill, after the deadline/phase/flag checks):
- * length, cid length, cid:salt format, commit hash. Returns {ok, reason, salt, cid, clamped}.
- * `commitHash` is the slot's stored commit (getSlot or CommitReceived).
+ * cid length, cid:salt format, commit hash. Returns {ok, reason, salt, cid, clamped, cut}.
+ * `commitHash` is the slot's stored commit (getSlot or CommitReceived). `N` (the round's counted
+ * reveals, getJury) gives `cut`: how many trailing values the aggregator drops (0 without N).
  */
-function checkReveal({ aggId, operator, scores, cid, commitHash }) {
-  const out = { ok: false, reason: null, salt: null, cid: null, clamped: 0 };
+function checkReveal({ aggId, operator, scores, cid, commitHash, N = null }) {
+  const out = { ok: false, reason: null, salt: null, cid: null, clamped: 0, cut: 0 };
   if (isCommitShaped(scores, cid)) { out.reason = "commit-shaped reply (1 value, empty cid)"; return out; }
   if (scores.length === 0) { out.reason = "no scores"; return out; }
-  if (scores.length > MAX_LIKELIHOOD_LENGTH) { out.reason = `too many scores (${scores.length} > ${MAX_LIKELIHOOD_LENGTH})`; return out; }
   const cidLen = ethers.toUtf8Bytes(cid).length;
   if (cidLen > MAX_REVEAL_CID_LENGTH) { out.reason = `cid too long (${cidLen} > ${MAX_REVEAL_CID_LENGTH} bytes)`; return out; }
   const p = parseRevealCid(cid);
@@ -99,12 +101,13 @@ function checkReveal({ aggId, operator, scores, cid, commitHash }) {
   if (!commitHash || BigInt(commitHash) === 0n) { out.reason = "no commit stored for the slot"; return out; }
   if (commitHashV2(aggId, operator, scores, p.salt) !== lc(commitHash)) { out.reason = "hash mismatch"; return out; }
   out.clamped = scores.filter((x) => BigInt(x) > MAX_SCORE).length;
+  if (N != null) out.cut = Math.max(0, scores.length - maxLen(Number(N)));
   out.ok = true;
   return out;
 }
 
 module.exports = {
-  MAX_LIKELIHOOD_LENGTH, MAX_REVEAL_CID_LENGTH, MAX_SCORE, SLOT_FLAGS, PHASES, SKIP_REASONS, QCODES,
+  MAX_LIKELIHOOD_LENGTH, maxLen, MAX_REVEAL_CID_LENGTH, MAX_SCORE, SLOT_FLAGS, PHASES, SKIP_REASONS, QCODES,
   roundIdOf, aggIdOf, requestNonce, requestIdFor, decodeRequestRef, flagString,
   parseRevealCid, commitHashV2, isCommitShaped, checkReveal,
 };

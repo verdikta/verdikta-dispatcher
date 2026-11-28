@@ -70,14 +70,19 @@ describe("v2 diagnostic scripts", function () {
       expect(why({ cid: "QmX:" + "ab".repeat(10) })).to.match(/bad cid:salt/);         // v1's 20-hex salt
       expect(why({ cid: ":" + H.saltHex(salt) })).to.match(/bad cid:salt/);           // empty cid
       expect(why({ cid: "Q".repeat(101) + ":" + H.saltHex(salt) })).to.match(/cid too long/);
-      expect(why({ scores: Array(21).fill(1n) })).to.match(/too many scores/);
       expect(why({ scores: [] })).to.equal("no scores");
       expect(why({ scores: [5n], cid: "" })).to.match(/commit-shaped/);
       expect(why({ commitHash: ethers.ZeroHash })).to.match(/no commit/);
-      // scores above 1e34 are clamped by the aggregator, not rejected
-      const big = [10n ** 35n, 1n];
+      // scores above 1e12 are clamped by the aggregator, not rejected
+      const big = [10n ** 13n, 1n];
       const c2 = ethers.toBeHex(H.commitWord(aggId, op, big, salt), 32);
       expect(V2.checkReveal({ aggId, operator: op, scores: big, cid, commitHash: c2 })).to.include({ ok: true, clamped: 1 });
+      // a long answer is cut to the round's limit, not refused: 20 values at N <= 13, 6 at N <= 27, 1 above
+      const long = Array(21).fill(1n);
+      const c3 = ethers.toBeHex(H.commitWord(aggId, op, long, salt), 32);
+      expect(V2.checkReveal({ aggId, operator: op, scores: long, cid, commitHash: c3, N: 13 })).to.include({ ok: true, cut: 1 });
+      expect(V2.checkReveal({ aggId, operator: op, scores: long, cid, commitHash: c3, N: 27 })).to.include({ ok: true, cut: 15 });
+      expect(V2.checkReveal({ aggId, operator: op, scores: long, cid, commitHash: c3, N: 40 })).to.include({ ok: true, cut: 20 });
       // the contract's parser agrees on the boundaries
       const L = core.aggLib;
       for (const s of [cid, "QmX:" + "ab".repeat(10), ":" + H.saltHex(salt), "a:b:" + "F".repeat(32), "é:" + "0".repeat(32)]) {
@@ -135,7 +140,9 @@ describe("v2 diagnostic scripts", function () {
       const d = Object.fromEntries(R.slots.map((s) => [s.slot, s.diagnosis]));
       expect(d[prom[0]]).to.equal("reveal ignored: hash mismatch");
       expect(d[prom[1]]).to.match(/^reveal ignored: bad cid:salt format/);
-      expect(d[prom[2]]).to.equal("reveal ignored: too many scores (21 > 20)");
+      // 21 values that are not the committed answer: no longer refused for their number (a long answer
+      // is cut to the round's limit, review 2026-11-28), so what refuses it is the commit hash
+      expect(d[prom[2]]).to.equal("reveal ignored: hash mismatch");
       for (const sl of prom.slice(3, 7)) expect(d[sl]).to.equal("OK (counted)");
       expect(d[prom[7]]).to.match(/^OK \(late reveal, q=/);
       const notProm = R.slots.find((s) => !prom.includes(s.slot));

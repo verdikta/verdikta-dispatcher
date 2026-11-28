@@ -92,12 +92,17 @@ contract ReputationAggregator is Ownable, ReentrancyGuardTransient, Pausable {
     uint8 private constant S_PROMOTED = 4;
     uint8 private constant S_REVEALED = 8;
     uint8 private constant S_COUNTED = 16;
+    uint8 private constant S_CLUSTER = 32;        // counted and in the cluster: its CID is one of the result's
 
     uint256 private constant MAX_CID_COUNT = 10;
     uint256 private constant MAX_CID_LENGTH = 100;
     uint256 private constant MAX_ADDENDUM_LENGTH = 1000;
     uint256 private constant MAX_REVEAL_CID_LENGTH = MAX_CID_LENGTH + 33;   // ":" + 32 hex salt (items 4, 5)
-    uint256 private constant MAX_SCORE = 1e34;
+    /// @dev Every revealed value is clamped to this before it is stored. A sanity bound, far above any
+    ///      scale in use (the applications' is 1,000,000): the aggregator does not know a question's
+    ///      scale, so a consumer must refuse a result outside its own (BountyRules and ClaimRules do).
+    ///      It was 1e34, which let a few counted reveals put the cluster mean anywhere up to that.
+    uint256 private constant MAX_SCORE = 1e12;
     /// @dev EIP-2935 block-hash history (8,191 blocks); live on Base (checked 2026-11-17)
     address private constant HISTORY = 0x0000F90827F1C53a10cb7A02335B175320002935;
     uint256 private constant HISTORY_WINDOW = 8191;
@@ -178,10 +183,9 @@ contract ReputationAggregator is Ownable, ReentrancyGuardTransient, Pausable {
         uint40 timeout;       // the request's round timeout, from the draw
         bytes32 sealedHash;   // s6
         string payload;
-        uint128[] aggregated; // scores are clamped to MAX_SCORE < 2^113: two per word, lossless
+        uint128[] aggregated; // scores are clamped to MAX_SCORE < 2^40: two per word, lossless
         uint128[] median;
         uint8[] order;        // counted slots, in reveal order
-        string justifications;
         mapping(uint256 => Slot) slots;
         mapping(uint256 => uint128[]) likes;
         mapping(uint256 => string) cids;
@@ -254,7 +258,16 @@ contract ReputationAggregator is Ownable, ReentrancyGuardTransient, Pausable {
     uint32 public dispatchGas = 250_000;
     uint256 public spreadFloor = 30_000;       // 3 points on the arbiters' 0..1,000,000 scale
     uint256 public maxOracleFee = 4e14;
-    uint256 private constant MAX_LIKELIHOOD_LENGTH = 20;
+    /// @dev The longest answer kept, by the round's N (the N-th counted reveal pays for clustering, which
+    ///      grows with N squared and with the answer's length; measured 2026-11-28 at optimizer runs 20):
+    ///      N <= 13: 20 values (2.4M gas); N <= 27: 6 values (3.1M); above: 1 value, the exact
+    ///      one-number cluster (1.7M at N = 40). A longer reveal is CUT to the limit, not ignored: N and
+    ///      the question are the requester's, and an arbiter must not lose its reveal to either. Before,
+    ///      N = 40 with 20 values cost 10.1M, above an arbiter node's transaction gas limit, and a reveal
+    ///      of more than 20 values was dropped.
+    function _maxLen(uint256 n) private pure returns (uint256) {
+        return n <= 13 ? 20 : n <= 27 ? 6 : 1;
+    }
 
     /// @dev LINK (ERC-677): requests go out as transferAndCall(operator, 0, operatorRequest(...))
     address private immutable link;
@@ -606,9 +619,9 @@ contract ReputationAggregator is Ownable, ReentrancyGuardTransient, Pausable {
         // ---------------- reveal (accepted until the deadline, also after finalization)
         if (r.phase != PH_REVEAL && r.phase != PH_FINAL) return;   // incl. CLOSING: no reveal requests yet
         if (sl.flags & (S_PROMOTED | S_REVEALED) != S_PROMOTED) return;
-        // one value (a one-number answer: exact 1-D cluster) up to MAX_LIKELIHOOD_LENGTH; a reveal
+        // one value (a one-number answer: exact 1-D cluster) or more (cut to _maxLen below); a reveal
         // always has a CID, so a one-value reveal is never taken for a commit
-        if (response.length == 0 || response.length > MAX_LIKELIHOOD_LENGTH) return;
+        if (response.length == 0) return;
         if (bytes(cid).length > MAX_REVEAL_CID_LENGTH) return;
         (bool ok, string memory cleanCid, uint256 salt) = AggregatorLib.parseCidSalt(cid);
         if (!ok) return;
@@ -616,6 +629,15 @@ contract ReputationAggregator is Ownable, ReentrancyGuardTransient, Pausable {
         // the hash keeps it from opening one commit two ways: a 128-bit commit without the round would
         // let a collision found once offline (~2^64 work) be reused in every round
         if (keccak256(abi.encode(bytes32(id), msg.sender, response, salt)) != sl.commitHash) return;
+        // the commit bound the whole answer; what is kept is cut to the round's limit and clamped
+        {
+            uint256 keep = _maxLen(r.N);
+            if (response.length > keep) {
+                assembly ("memory-safe") {
+                    mstore(response, keep)
+                }
+            }
+        }
         for (uint256 i = 0; i < response.length; i++) if (response[i] > MAX_SCORE) response[i] = MAX_SCORE;
         sl.flags |= S_REVEALED;
 
@@ -706,10 +728,15 @@ contract ReputationAggregator is Ownable, ReentrancyGuardTransient, Pausable {
         uint96 bonus;
         bytes memory just;
         uint256 floor_ = r.minFee;
+        // One write per counted slot: its quality code, and whether it is in the cluster. The cluster's
+        // justification CIDs are not stored joined (they are in cids[s] already; getEvaluation joins
+        // them): at Jumbo that string was about 25 fresh storage words in the finalizing reveal.
         for (uint256 i = 0; i < n; i++) {
-            if (!inCl[i]) continue;
             uint256 s = r.order[i];
             Slot storage sl = r.slots[s];
+            sl.qcode = codes[i];
+            if (!inCl[i]) continue;
+            sl.flags |= S_CLUSTER;
             uint256 b = (sl.fee < floor_ ? floor_ : sl.fee) * r.bonusMult;   // the paid fee (item 8)
             if (b > 0) {
                 ethOwed[sl.payee] += b;
@@ -719,9 +746,7 @@ contract ReputationAggregator is Ownable, ReentrancyGuardTransient, Pausable {
             just = just.length == 0 ? bytes(r.cids[s]) : abi.encodePacked(just, ",", r.cids[s]);
         }
         _store(r.aggregated, agg);
-        r.justifications = string(just);
         r.bonusCredited = bonus;
-        for (uint256 i = 0; i < n; i++) r.slots[r.order[i]].qcode = codes[i];
         _store(r.median, med);
         r.spread = uint128(spread);
         r.phase = PH_FINAL;
@@ -845,10 +870,26 @@ contract ReputationAggregator is Ownable, ReentrancyGuardTransient, Pausable {
     }
 
     // ================================================================== views
+    /// @notice The result, the cluster's justification CIDs joined by ",", and whether the round is
+    ///         finalized. The CIDs are joined here from the slots (reveal order), not stored joined: a
+    ///         caller that needs only the result should call getResult.
     function getEvaluation(bytes32 aggId) external view returns (uint256[] memory, string memory, bool) {
         Round storage r = rounds[uint256(aggId)];
-        bool valid = r.phase == PH_FINAL || r.phase == PH_SETTLED;
-        return (_load(r.aggregated), r.justifications, valid);
+        bytes memory just;
+        uint256 n = r.order.length;
+        for (uint256 i = 0; i < n; i++) {
+            uint256 s = r.order[i];
+            if (r.slots[s].flags & S_CLUSTER == 0) continue;
+            just = just.length == 0 ? bytes(r.cids[s]) : abi.encodePacked(just, ",", r.cids[s]);
+        }
+        return (_load(r.aggregated), string(just), r.phase == PH_FINAL || r.phase == PH_SETTLED);
+    }
+
+    /// @notice The result and whether the round is finalized, without the justifications (cheaper:
+    ///         what a contract that only judges the scores needs).
+    function getResult(bytes32 aggId) external view returns (uint256[] memory, bool) {
+        Round storage r = rounds[uint256(aggId)];
+        return (_load(r.aggregated), r.phase == PH_FINAL || r.phase == PH_SETTLED);
     }
 
     /// @notice Item 11: every counted reveal's raw score for `outcome`, in reveal order (a short reveal

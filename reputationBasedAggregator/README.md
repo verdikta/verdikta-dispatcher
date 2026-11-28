@@ -160,7 +160,7 @@ timeout), so one deployment serves every class. Local networks get a `MockLinkTo
   20 outcomes (all measured); 0.54M at Small. The arbiter node's job gas limit must cover the largest
   answer a class allows, with margin, or that reveal reverts and is lost, and so does every later
   one. A request's jury may have N up to 40 (at 20 outcomes, clustering 40 reveals is about 8M gas), and
-  `setParams` caps `spreadFloor` at 1e34 (a larger floor would be cut when stored, or overflow).
+  `setParams` caps `spreadFloor` at 1e12, the cap on reveal values (it was 1e34 until 2026-11-28).
 - **Fewer than K eligible arbiters at B:** the jury fills with repeats. All m eligible arbiters are
   drawn and slot k holds pick k mod m, so a thin pool (testing, start-up, a niche class) still
   answers. A repeated arbiter answers, is paid and is scored once per slot, and can decide a round

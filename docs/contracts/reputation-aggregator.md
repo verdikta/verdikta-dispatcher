@@ -69,7 +69,7 @@ The constructor sets these values, and [`deploy/03_config.js`](https://github.co
 
 There is no treasury setting: v2 has no `treasury()`. Prepay that is not refunded goes to the round's committers or to the [arbiter pool](#the-arbiter-pool), which no address controls.
 
-The keeper's shortlist (`shortlistSize()` on the keeper, 60) also bounds K. Fixed in the code: at most 10 CIDs of at most 100 bytes each, an addendum of at most 1,000 bytes, reveals of 1 to 20 values, each value capped at 1e34, no draw more than 1 day after the request, and a promote grace of 30 s after a late close.
+The keeper's shortlist (`shortlistSize()` on the keeper, 60) also bounds K. Fixed in the code: at most 10 CIDs of at most 100 bytes each, an addendum of at most 1,000 bytes, reveals cut to a length that depends on N (20 values up to N = 13, 6 up to N = 27, 1 above), each value capped at 1e12, no draw more than 1 day after the request, and a promote grace of 30 s after a late close.
 
 ### The jury is the requester's
 
@@ -251,8 +251,9 @@ function fulfill(bytes32 requestId, uint256[] memory response, string memory cid
     - a reveal with the wrong length or a malformed salt;
     - a reveal that does not match the commit.
 - After the deadline every answer is ignored.
-- Reveal values above 1e34 are cut to 1e34. Arbiters answer on a 0..1,000,000 scale.
-- The N-th counted reveal pays for clustering. At Jumbo that is 1.3M gas with one-number answers, 2.6M with two outcomes and 6.9M at 20 outcomes (measured at optimizer runs 200; the contracts now build with 20 runs, see the note at the top). The arbiter's job gas limit must cover it.
+- Reveal values above 1e12 are cut to 1e12. That is a sanity bound, not a scale: arbiters answer on a 0..1,000,000 scale today, the aggregator does not know a question's scale, and a consumer must refuse a result outside its own (the bounty escrow and stake attestation do). It was 1e34 until 2026-11-28, which let N − P + 1 counted reveals (2 of 4 on Small) put the cluster mean anywhere up to that and still be classed "close".
+- **A long answer is cut, not refused.** The longest answer kept is 20 values when the round's N is at most 13, 6 values when it is at most 27, and 1 value (the exact one-number cluster) above. The commit binds the whole answer; what is stored, clustered and returned is its first values up to the limit. N and the question are the requester's, so neither may cost an arbiter its reveal: before 2026-11-28 a reveal of more than 20 values was dropped (its arbiter then scored as a non-revealer), and N = 40 with 20 values made the finalizing reveal cost 10.1M gas, above an arbiter node's transaction gas limit (9M).
+- The N-th counted reveal pays for clustering, which grows with N squared and the answer's length, so the length kept depends on the round's N (below). Measured at optimizer runs 20 on 2026-11-28: a one-number Jumbo round (N = 27) 1.0M gas; N = 13 with 20 values 2.3M; N = 27 with 6 values 2.9M; N = 40 with one value 1.4M. `test/aggregator.reveals.test.js` holds the worst shape of each tier under 3.3M.
 
 ### View Functions
 
@@ -260,7 +261,13 @@ function fulfill(bytes32 requestId, uint256[] memory response, string memory cid
 // Result. valid is true from finalization (phase 6) on, also after settlement (phase 7)
 function getEvaluation(bytes32 aggId)
     external view returns (uint256[] memory aggregated, string memory justifications, bool valid)
-// justifications: the clustered arbiters' justification CIDs, comma-separated
+// justifications: the clustered arbiters' justification CIDs, comma-separated. They are joined when
+// read (from each clustered slot's CID), not stored joined, so this call costs far more gas than
+// getResult on a large jury (about 150k against 30k at N = 27): a contract that only needs the scores
+// should call getResult.
+
+// The result alone
+function getResult(bytes32 aggId) external view returns (uint256[] memory aggregated, bool valid)
 
 // Every counted reveal's raw score for one outcome, in reveal order (0 where a reveal was short).
 // valid is false until finalization, for a failed round, and for an outcome past the result's length
@@ -341,7 +348,7 @@ The owner has no function that takes ETH out of the contract. The only code that
 function setLimits(uint8 maxJury_, uint40 maxTimeout_, uint40 tPlus_) external onlyOwner
 
 // Bonus multiplier (at most 20), rounds settled per request (any value; 0 turns settlement by
-// requests off), the dispatch stipend (100,000 to 2,000,000 gas), the spread floor (at most 1e34)
+// requests off), the dispatch stipend (100,000 to 2,000,000 gas), the spread floor (at most 1e12, the reveal cap)
 // and the fee ceiling (wei). Else InvalidConfig()
 function setParams(uint8 bonusMult, uint8 settlePerReq, uint32 dispatchGas_,
                    uint256 spreadFloor_, uint256 maxOracleFee_) external onlyOwner
