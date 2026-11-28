@@ -420,6 +420,35 @@ describe("ReputationAggregator flow (items 14, 9 and 11)", function () {
       expect(await score(r.slots[prom[4]])).to.deep.equal([300, 500]);
     });
 
+    it("a seat that never commits loses 50 timeliness in a finished round; a frozen one loses nothing", async () => {
+      // owner decision 2026-11-28: the base fee is paid at the draw, so an idle seat must cost something
+      const run = async (down) => {
+        const r = await drv.request();
+        await drv.answerAll(r, down);                       // health calls: `down` slots stay silent (frozen)
+        await commitAll(r, [0, 1, 2, 3, 4]);                // M = 5 of K = 6; slot 5 never commits
+        await time.increase(Number(await agg.tPlus()) + 1);
+        await drv.closeCommits(r);
+        await drv.promote(r);
+        const prom = drv.promotedSlots(r);
+        for (const x of prom) await drv.reveal(r, x);
+        expect((await agg.getRoundInfo(r.aggId))[0]).to.equal(6n);
+        await time.increase(301);
+        await drv.settle(r);
+        return { r, prom };
+      };
+      const snap = await takeSnapshot();
+      const a = await run([]);
+      expect(await score(a.r.slots[5])).to.deep.equal([450, 500]);
+      for (const x of a.prom) expect((await score(a.r.slots[x]))[0]).to.equal(520);   // every committer delivered
+      await snap.restore();
+      const b = await run([5]);                             // the same seat, frozen at the round's end
+      expect(await score(b.r.slots[5])).to.deep.equal([500, 500]);
+      await snap.restore();
+      await keeper.setPoints([20, 50, 200, 500, 400, 500, 1000, 0]);   // the owner can turn it off
+      const c = await run([]);
+      expect(await score(c.r.slots[5])).to.deep.equal([500, 500]);
+    });
+
     it("a juror down at round end that recovers before settlement is not charged", async () => {
       const r = await drv.request();
       await drv.answerAll(r, [5]);
@@ -543,7 +572,7 @@ describe("ReputationAggregator flow (items 14, 9 and 11)", function () {
     });
 
     it("the settlement queue walk is bounded even past many already-settled rounds", async () => {
-      await keeper.setPoints([20, 50, 200, 500, 0, 500, 1000]);               // no -400, so the pool stays eligible
+      await keeper.setPoints([20, 50, 200, 500, 0, 500, 1000, 50]);               // no -400, so the pool stays eligible
       await keeper.setTiming(24 * 3600, 90 * 24 * 3600, 3600, 7 * 24 * 3600); // and unfrozen
       const rs = [];
       for (let i = 0; i < 20; i++) rs.push(await drv.request());

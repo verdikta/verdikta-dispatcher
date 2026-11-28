@@ -35,7 +35,8 @@ Only the round's jurors are scored, once per jury slot. At settlement the aggreg
 | Promoted, no reveal, round still finished | **−200** (`major`) | |
 | Promoted, no reveal, **round failed** | **−500** (`fail`) | |
 | No commit (the slot was dispatched), and the **round failed for lack of commits** though at least half of the K seats committed | **−400** (`nocommit`) | |
-| Anything else: committing, speed, not being promoted | 0 | 0 |
+| No commit (the slot was dispatched), and the **round finished** with a result | **−50** (`idle`) | |
+| Anything else: committing, speed, committing and not being promoted | 0 | 0 |
 
 The **spread** is `max(1.4826 × MAD, spreadFloor)`, where MAD is the median of each counted reveal's distance from the coordinate-wise median (for a vector, its largest coordinate deviation), and `spreadFloor` is 30,000 on the 0 to 1,000,000 scale (3 points). The median and spread are stored at finalization, so a late reveal is classed on arrival against the same median.
 
@@ -54,7 +55,7 @@ Why these rules (TODO item 14 gives the simulations):
 
 | Bits | Meaning | Values |
 |------|---------|--------|
-| 0–3 | timeliness event | 0 none, 1 `T_DELIVERED`, 2 `T_MISS_FINISHED`, 3 `T_MISS_FAILED`, 4 `T_NOCOMMIT_FAILED` |
+| 0–3 | timeliness event | 0 none, 1 `T_DELIVERED`, 2 `T_MISS_FINISHED`, 3 `T_MISS_FAILED`, 4 `T_NOCOMMIT_FAILED`, 5 `T_NOCOMMIT_FINISHED` |
 | 4–5 | quality class | 0 none, 1 close, 2 off, 3 far |
 | 7 | `C_COMMITTED` (0x80): the arbiter committed in this round | |
 
@@ -110,7 +111,7 @@ All are owner-only on the keeper.
 
 | Parameter | Default | Setter | Description |
 |-----------|---------|--------|-------------|
-| `points` | gain 20, minor 50, major 200, fail 500, nocommit 400, start 500, cap 1000 | `setPoints(Points)` | Table 1 and the range (`start ≤ cap`, both non-zero) |
+| `points` | gain 20, minor 50, major 200, fail 500, nocommit 400, start 500, cap 1000, idle 50 | `setPoints(Points)` | Table 1 and the range (`start ≤ cap`, both non-zero) |
 | `lockDuration` | 24 h | `setTiming(lock, decay, callDeadline, unbonding)` | Base block length, doubled per offense |
 | `decayPeriod` | 90 days | `setTiming(...)` | Clean time that forgives one offense |
 | `callDeadline` | 60 s | `setTiming(...)` | Time to answer a health call |

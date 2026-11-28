@@ -78,6 +78,7 @@ contract ReputationKeeper is Ownable {
     uint8 public constant T_DELIVERED = 1;      // promoted and the reveal arrived (even late)
     uint8 public constant T_MISS_FINISHED = 2;  // promoted, no reveal, round still finished
     uint8 public constant T_MISS_FAILED = 3;    // promoted, no reveal, round failed
+    uint8 public constant T_NOCOMMIT_FINISHED = 5; // dispatched, no commit, round finished with a result
     uint8 public constant T_NOCOMMIT_FAILED = 4; // dispatched, no commit, round failed for lack of commits (at least half of the K seats committed)
     uint8 public constant C_COMMITTED = 0x80;   // code flag: committed in this round, so scored even if frozen
     uint8 public constant Q_NONE = 0;
@@ -163,6 +164,7 @@ contract ReputationKeeper is Ownable {
         uint16 nocommit; // -400 dispatched, no commit, round failed for lack of commits, at least half of K committed
         uint16 start;  // 500
         uint16 cap;    // 1000
+        uint16 idle;   // -50  dispatched, no commit, round finished with a result
     }
 
     struct Selected {
@@ -244,7 +246,7 @@ contract ReputationKeeper is Ownable {
     ///      pool pick reads it as of the request block
     SlotList internal reg;
 
-    Points public points = Points(20, 50, 200, 500, 400, 500, 1000);
+    Points public points = Points(20, 50, 200, 500, 400, 500, 1000, 50);
     uint256 public stakeRequirement = 100e18;
     uint40 public lockDuration = 24 hours;
     uint40 public decayPeriod = 90 days;
@@ -1129,6 +1131,7 @@ contract ReputationKeeper is Ownable {
         else if (te == T_MISS_FINISHED) t -= int256(uint256(pt.major));
         else if (te == T_MISS_FAILED) t -= int256(uint256(pt.fail));
         else if (te == T_NOCOMMIT_FAILED) t -= int256(uint256(pt.nocommit));
+        else if (te == T_NOCOMMIT_FINISHED) t -= int256(uint256(pt.idle));
         if (qe == Q_CLOSE) q += int256(uint256(pt.gain));
         else if (qe == Q_OFF) q -= int256(uint256(pt.minor));
         else if (qe == Q_FAR) q -= int256(uint256(pt.major));

@@ -114,6 +114,7 @@ contract ReputationAggregator is Ownable, ReentrancyGuardTransient, Pausable {
     uint8 private constant T_MISS_FINISHED = 2;
     uint8 private constant T_MISS_FAILED = 3;
     uint8 private constant T_NOCOMMIT_FAILED = 4;
+    uint8 private constant T_NOCOMMIT_FINISHED = 5;
     uint8 private constant C_COMMITTED = 0x80;
 
     // ------------------------------------------------------------------ types
@@ -851,6 +852,15 @@ contract ReputationAggregator is Ownable, ReentrancyGuardTransient, Pausable {
             } else if (f & S_PROMOTED != 0) {
                 if (f & S_REVEALED != 0) code = failed ? T_DELIVERED : uint8(T_DELIVERED | (sl.qcode << 4));
                 else code = failed ? T_MISS_FAILED : T_MISS_FINISHED;
+            } else if (!failed && f & (S_DISPATCHED | S_COMMITTED) == S_DISPATCHED) {
+                // The round finished and this seat, sent the job, never committed: the keeper's small
+                // `idle` points (-50). The base fee is paid at the draw, so a key that answers health
+                // calls and ignores jobs would otherwise keep it at no cost for as long as others do
+                // the work. Small, because commits close early: an honest juror that loses that race
+                // is charged too (on Jumbo about 6 of 50 a round), and still gains on balance. A
+                // frozen arbiter is not charged (the keeper skips it); a failed round keeps its own
+                // rule above. Owner decision 2026-11-28.
+                code = T_NOCOMMIT_FINISHED;
             }
             if (code != 0 && f & S_COMMITTED != 0) code |= C_COMMITTED;   // proved up: scored even if frozen
             if (share != 0 && f & S_COMMITTED != 0) {

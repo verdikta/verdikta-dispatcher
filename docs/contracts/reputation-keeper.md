@@ -295,7 +295,7 @@ function verdiktaToken() external view returns (address)                   // im
 
 The settings in [Configuration Parameters](#configuration-parameters) have getters of the same name. The outcome constants are public as well:
 
-- `T_NONE` 0, `T_DELIVERED` 1, `T_MISS_FINISHED` 2, `T_MISS_FAILED` 3, `T_NOCOMMIT_FAILED` 4;
+- `T_NONE` 0, `T_DELIVERED` 1, `T_MISS_FINISHED` 2, `T_MISS_FAILED` 3, `T_NOCOMMIT_FAILED` 4, `T_NOCOMMIT_FINISHED` 5;
 - `C_COMMITTED` 0x80;
 - `Q_NONE` 0, `Q_CLOSE` 1, `Q_OFF` 2, `Q_FAR` 3.
 
@@ -439,6 +439,7 @@ struct Points {
     uint16 nocommit;  // 400: dispatched, no commit, round failed for lack of commits, at least half of the K seats committed (timeliness)
     uint16 start;     // 500: starting score, and the restart after a block
     uint16 cap;       // 1000: highest score
+    uint16 idle;      // 50:  dispatched, no commit, round finished with a result (timeliness)
 }
 ```
 
@@ -601,11 +602,12 @@ At settlement the aggregator sends one code per jury slot (see [ReputationAggreg
 | Promoted, no reveal, round finished | −200 (`major`) | |
 | Promoted, no reveal, round failed | −500 (`fail`) | |
 | Dispatched, no commit, round failed for lack of commits, though at least half of the K seats committed | −400 (`nocommit`) | |
+| Dispatched, no commit, round finished with a result | −50 (`idle`) | |
 | Quality class close (d ≤ 1.5 × spread) | | +20 (`gain`) |
 | Quality class off (d ≤ 3 × spread) | | −50 (`minor`) |
 | Quality class far | | −200 (`major`) |
 
-Scores are capped at `cap` (1,000). An arbiter that was not promoted, or whose round failed in the commit phase with M commits or with no commit at all, or in the promotion step, gets no points. The aggregator sends `T_NOCOMMIT_FAILED` only to a slot that was dispatched and only when at least half of M committed (`2 × commits ≥ M`): with fewer commits, or none, the failure is the request's (one every honest arbiter refuses or cannot fetch, maybe with a lone colluding commit, which is never opened) or a shared outage's, and a slot whose dispatch failed was never sent the job.
+Scores are capped at `cap` (1,000). The −50 for a seat that never committed in a finished round (since 2026-11-28) exists because the base fee is paid at the draw: a key that answers health calls and ignores jobs would otherwise keep that fee at no cost while others do the work. It is small because commits close early (at M + ⌈(K − M) / 2⌉ commits), so an honest juror that loses that race is charged too: on Jumbo about 6 of 50 a round, against +20 for each seat on which it is promoted and reveals. A frozen arbiter is not charged, and `idle = 0` turns the rule off. An arbiter that committed and was not promoted, or whose round failed in the commit phase with M commits or with no commit at all, or in the promotion step, gets no points. The aggregator sends `T_NOCOMMIT_FAILED` only to a slot that was dispatched and only when at least half of M committed (`2 × commits ≥ M`): with fewer commits, or none, the failure is the request's (one every honest arbiter refuses or cannot fetch, maybe with a lone colluding commit, which is never opened) or a shared outage's, and a slot whose dispatch failed was never sent the job.
 
 ### Consequences (Table 2)
 
@@ -619,7 +621,7 @@ Scores are capped at `cap` (1,000). An arbiter that was not promoted, or whose r
 | Parameter | Default | Description | Set with |
 |-----------|---------|-------------|----------|
 | `stakeRequirement` | 100 VDKA (100e18) | Stake pulled at registration | `setStakeRequirement` |
-| `points` | 20, 50, 200, 500, 400, 500, 1000 | `gain`, `minor`, `major`, `fail`, `nocommit`, `start`, `cap` | `setPoints` |
+| `points` | 20, 50, 200, 500, 400, 500, 1000, 50 | `gain`, `minor`, `major`, `fail`, `nocommit`, `start`, `cap`, `idle` | `setPoints` |
 | `lockDuration` | 24 hours | First block; doubles per offense | `setTiming` |
 | `decayPeriod` | 90 days | Clean time that forgives one offense | `setTiming` |
 | `callDeadline` | 60 s | Time to answer a health call before freezing | `setTiming` |
