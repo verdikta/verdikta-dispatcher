@@ -56,6 +56,26 @@ describe("JuryBeacons (item 9's beacon flag)", function () {
       .to.be.reverted;
   });
 
+  it("a request reads the beacon quorum once: the escrow and the round's beacon count cannot disagree", async () => {
+    // liveness audit 2026-11-30: with two reads, a beacon contract answering 0 then 30 gave a round an
+    // escrow for no beacons and 30 beacons to pay, and its settle then failed for good
+    const flip = await (await ethers.getContractFactory("FlipQuorumBeacons")).deploy();
+    await agg.setContracts(keeper.target, flip.target);
+    const off = await H.quote(agg, H.MAX_FEE, 0, false);
+    expect(await H.quote(agg, H.MAX_FEE, 0, true)).to.equal(off);            // a first read: quorum 0
+    await agg.connect(requester).requestAIEvaluationWithApproval(["Qm"], "", 500, H.MAX_FEE, 0, H.BASE_COST, 5, 1, true, H.JURY, { value: off });
+    const aggId = ethers.zeroPadValue(ethers.toBeHex(await agg.roundCount()), 32);
+    expect((await agg.getRoundInfo(aggId))[4]).to.equal(off);                // escrowed for no beacons
+    await mine(1);
+    // and the round holds no beacons: the draw goes straight to the jury (with 30 stored it would
+    // start a beacon stage, on a contract that has none)
+    await agg.connect(requester).drawJury(aggId, { gasLimit: 16_000_000 });
+    expect((await agg.getRoundInfo(aggId))[0]).to.equal(PH.COMMIT);
+    await time.increase(301);
+    await agg.settle(aggId);
+    expect((await agg.getRoundInfo(aggId))[0]).to.equal(8n);                 // failed for lack of commits: it ends
+  });
+
   it("the first drawJury picks and calls 4 beacons; the jury is drawn once 2 values are in", async () => {
     const r = await drv.requestOnly();
     await drv.beaconStage(r, { answering: 0 });

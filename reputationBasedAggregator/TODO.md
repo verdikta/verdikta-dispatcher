@@ -27,6 +27,49 @@ v2 is a breaking redeploy, so changes to the request or the wire format cost lea
     floor, and the commit format with its assembly parser.
   - Run a fresh review of the whole of v2 once the open decisions below are settled, then an
     external audit before mainnet.
+- **Round liveness: a special check before deployment (owner decision 2026-11-30).** BountyEscrow and
+  StakeAttestation release a round's funds only when the aggregator says the round is over: they
+  have no clock of their own, by decision (no time-based escape was added). A round that could
+  never reach phase 6, 7, 8 or 9, or whose result could not be read, would lock a bounty's payout
+  and bond, or a claim, for good. So this property gets its own check, separate from the general
+  review, on the exact code to be deployed.
+  - **Audit of 2026-11-30** (two independent reviewers plus a third reading, on `beacon` at
+    9d1ea1c; scratch tests, not kept). With the shipped keeper, JuryBeacons and libraries: no
+    stuck state found. Phases 1-2 always end by `cancelUnsealed` (no external call; at most a
+    day after the request), phases 3-5 by `settle` after the deadline (at most draw + timeout +
+    30 s + `revealWindow`), and a finalized round's result is read from the aggregator's own
+    storage (`getResult`, `getOutcomeScores`, `getEvaluation`, `getRoundInfo`, `getDecline`: no
+    external call; 0.63M gas for `getEvaluation` at N = P = 40). Worst `settle` measured at
+    K = 50: 2.58M gas. Pause stops new requests only.
+  - **What it found, all behind the owner's `setContracts`:**
+    - a beacon contract whose `quorum()` answers differently on the two reads of one request
+      (escrow sized at line 372, `beaconFees` stored at line 345) over-credits the round;
+      `settle` then panics for good and no owner call repairs it. Not possible with JuryBeacons
+      (a storage variable). Fixed 2026-11-30: a request reads `quorum()` once (test in
+      `test/beacons.test.js`, with `contracts/test/FlipQuorumBeacons.sol`);
+    - a keeper address without code, or a keeper whose `applyOutcomes` uses all its gas: `settle`
+      reverts for every round in phases 3-6, and new requests revert with it, until the owner
+      sets a working keeper. With burns enabled, a token whose `burn` uses all its gas would do
+      the same (burns are off);
+    - a permanently failing settle at the head of the queue makes every new request revert until
+      the owner sets `settlePerRequest` to 0; a direct `settle(aggId)` never depends on the queue.
+  - **Before deployment, do all of these:**
+    1. Repeat the audit on the final code if anything changed in `settle`, `_settle`,
+       `cancelUnsealed`, `_refund`, the fee accounting (`maxTotalFee`, base, bonus, rewards,
+       beacon pay), the result views, or the keeper's `applyOutcomes`. The invariant to prove:
+       a round's credited amounts never exceed its `ethReceived`.
+    2. Check the deployed addresses: `keeper()` and `beacons()` have code, are the reviewed
+       contracts, the aggregator holds the keeper's score role, and burns are off.
+    3. On testnet, with the real LINK token and operator, end one round by each exit and read it
+       back through both applications: never sealed (cancel after 8,191 blocks), sealed and never
+       drawn (cancel after a day), a missed beacon quorum, too few commits, closed and never
+       promoted, too few reveals, a decline quorum, and a finalized round settled late. Include a
+       K = 50 round.
+    4. Keep in the owner runbook: `setContracts` only to reviewed contracts with code;
+       `settlePerRequest` small (a backlog of due K = 50 rounds at 6 or more can push a request
+       over the gas cap; anyone can clear it with direct `settle` calls).
+  - Not covered by the audit: the applications' own handling, the real ArbiterOperator, LINK and
+    VDKA tokens, the target chain's block-hash history (EIP-2935), and fuzzing.
 - **Open decisions:**
   - **Bonus capture by a mimic cartel** (items 10 and 13). Identical reports at the consensus take
     23.5% of Jumbo bonus slots against a fair 14.8%, and no clustering rule changes that. Only a

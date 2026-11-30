@@ -323,7 +323,11 @@ contract ReputationAggregator is Ownable, ReentrancyGuardTransient, Pausable {
         uint256 effMaxFee = maxFee < maxOracleFee ? maxFee : maxOracleFee;
         if (estimatedBaseCost >= effMaxFee || alpha > 1000 || maxFeeBasedScalingFactor < 1 || maxFeeBasedScalingFactor > type(uint16).max)
             revert BadInput();
-        uint256 required = maxTotalFee(maxFee, minFee, withBeacons, j.K, j.P);
+        // the beacon quorum is read ONCE: the escrow is sized on the same number the round stores, so a
+        // beacon contract that answered differently twice could not have a round credit more than it holds
+        // (settle would then fail for good; liveness audit 2026-11-30)
+        uint256 quorum = withBeacons ? beacons.quorum() : 0;
+        uint256 required = _totalFee(maxFee, minFee, quorum, j.K, j.P);
         if (required > type(uint88).max) revert BadInput();   // so every credited total fits its field
         // credit covers only what msg.value does not; any excess value goes back to credit, so the
         // escrow is exactly `required` (a forfeit to the pool never takes more than the round's prepay)
@@ -342,7 +346,7 @@ contract ReputationAggregator is Ownable, ReentrancyGuardTransient, Pausable {
         r.bonusMult = bonusMultiplier;
         r.drawFees = drawRewardFees;
         r.promoteFees = promoteRewardFees;
-        if (withBeacons) r.beaconFees = beacons.quorum();
+        r.beaconFees = uint8(quorum);
         r.requestBlock = uint32(block.number);
         r.requestTime = uint40(block.timestamp);
         r.alpha = uint16(alpha);
@@ -366,11 +370,14 @@ contract ReputationAggregator is Ownable, ReentrancyGuardTransient, Pausable {
     ///         rewards are paid on eff, so a requester that draws or promotes its own round gets none of
     ///         the floor back. K and P are the jury the request will ask for.
     function maxTotalFee(uint256 maxFee, uint256 minFee, bool withBeacons, uint8 K, uint8 P) public view returns (uint256) {
+        return _totalFee(maxFee, minFee, withBeacons ? beacons.quorum() : 0, K, P);
+    }
+
+    /// @dev maxTotalFee for a given beacon quorum (0 without beacons)
+    function _totalFee(uint256 maxFee, uint256 minFee, uint256 quorum, uint8 K, uint8 P) internal view returns (uint256) {
         uint256 eff = maxFee < maxOracleFee ? maxFee : maxOracleFee;
         uint256 juror = minFee > eff ? minFee : eff;
-        uint256 n = uint256(K) + uint256(bonusMultiplier) * P;
-        if (withBeacons) n += beacons.quorum();
-        return juror * n + eff * (uint256(drawRewardFees) + promoteRewardFees);
+        return juror * (uint256(K) + uint256(bonusMultiplier) * P + quorum) + eff * (uint256(drawRewardFees) + promoteRewardFees);
     }
 
     // ================================================================== two-phase draw (item 9)
