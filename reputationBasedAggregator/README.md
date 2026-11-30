@@ -325,13 +325,15 @@ timeout), so one deployment serves every class. Local networks get a `MockLinkTo
   Beacons are also fee-eligible like jurors, so keys priced above every ceiling hold no seats
   (round-2 economics review, 2026-11-25).
   - With 2 of 4, forcing a no-result round takes 3 cartel seats; with all 4 required, it takes 1.
-- **Jumbo draw size.** Jumbo's draw uses 12.3–13.2M of the 16.8M per-transaction cap, depending on
-  the jury, with the operator gate. Each juror whose operator burns its whole stipend adds about 98k.
-  With beacons, 33 such jurors of 50 still fit and 35 do not; without, 35 fit and 38 do not (measured
-  with the test operator, 2026-11-20, at 200 optimizer runs and before the pool payout, which adds a
-  keeper call of up to 80k gas). The round can then only be cancelled to the arbiter pool after a
-  day. With selection in random order, a 15% cartel gets 34 seats with probability about 3 × 10⁻¹⁹ per
-  round, so the draw stays one transaction.
+- **Jumbo draw size.** Jumbo's draw uses about 10.0M of the 16.8M per-transaction cap, with the
+  operator gate. Each juror whose operator burns its whole stipend adds about 164k, so about 40 of
+  the 50 can do so before the draw stops fitting (measured with the test operator, 2026-11-30, at
+  20 optimizer runs; `test/gas.test.js`, "Jumbo draw headroom", fails if the honest draw passes 14M
+  or 25 burning seats no longer fit). A draw that cannot fit can only be cancelled to the arbiter
+  pool after a day. With selection in random order, a 15% cartel gets even 34 seats with probability
+  about 3 × 10⁻¹⁹ per round, so the draw stays one transaction. `dispatchGas` and `maxJury` are not
+  bounded against each other (owner decision 2026-11-30): run that test before raising either (see
+  "Changing `dispatchGas` or `maxJury`" in docs/contracts/reputation-aggregator.md).
 - **`setContracts` does not check that the beacon contract uses the same keeper** (its keeper is
   immutable). `deploy/02_keeper.js` deploys them as a pair.
 - **Integrations.** The arbiter node (v2 commit format, health job) and BountyEscrow are ported on

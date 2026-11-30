@@ -4,7 +4,7 @@
 // clustering cost at option A size.
 const { expect } = require("chai");
 const { ethers } = require("hardhat");
-const { time } = require("@nomicfoundation/hardhat-network-helpers");
+const { time, mine, takeSnapshot } = require("@nomicfoundation/hardhat-network-helpers");
 const H = require("./helpers");
 const { RoundDriver } = require("./round");
 
@@ -63,6 +63,74 @@ describe("gas and cost (300-arbiter pool)", function () {
         expect(rows[k].max).to.be.lessThan(TX_CAP);
       }
       report.push({ cls: c, rows });
+    });
+  }
+
+  // The owner's check before raising `dispatchGas` or `maxJury` (docs/contracts/reputation-aggregator.md,
+  // "Changing dispatchGas or maxJury"): the draw is ONE transaction, K requests each with the
+  // `dispatchGas` stipend, and an operator may burn its whole stipend. A draw that cannot fit can only
+  // be cancelled, its prepay going to the arbiter pool. Owner decision 2026-11-30: no bound in the
+  // contract (both setters are the owner's); this test is the guard. It measures the honest Jumbo
+  // draw and how many stipend-burning seats still fit, and fails if either margin shrinks.
+  const HONEST_DRAW_BUDGET = 14_000_000;   // the honest Jumbo draw must stay below this
+  const MIN_BURNING_SEATS = 25;            // this many seats burning their stipend must still fit (of 50)
+  // To try a setting before making it live: DISPATCH_GAS=400000 MAX_JURY_K=50 npx hardhat test test/gas.test.js --grep headroom
+  const TRY_DISPATCH_GAS = BigInt(process.env.DISPATCH_GAS || 250_000);
+  for (const beacons of [false, true]) {
+    it(`Jumbo draw headroom, ${beacons ? "with" : "without"} beacons`, async () => {
+      expect(await core.agg.dispatchGas()).to.equal(250_000n);   // the deployed default
+      const snapAll = await takeSnapshot();                       // a trial value must not reach the other tests
+      if (TRY_DISPATCH_GAS !== 250_000n) {
+        await core.agg.setParams(await core.agg.bonusMultiplier(), await core.agg.settlePerRequest(), TRY_DISPATCH_GAS,
+          await core.agg.spreadFloor(), await core.agg.maxOracleFee());
+      }
+      await core.agg.setLimits(50, 3600, 155);
+      const drv = new RoundDriver(core, arbs, requester, { beacons, jury: H.jury(50, 38, 27, 17, 600) });
+      const r = await drv.requestOnly();
+      if (beacons) await drv.beaconStage(r); else await mine(1);
+      const base = await takeSnapshot();
+      const drawNow = () => core.agg.connect(requester).drawJury(r.aggId, { gasLimit: TX_CAP });
+      const skippedIn = (rc) => rc.logs.filter((l) => l.topics[0] === core.agg.interface.getEvent("SlotSkipped").topicHash).length;
+
+      const rc0 = await (await drawNow()).wait();
+      const honest = Number(rc0.gasUsed);
+      expect(skippedIn(rc0)).to.equal(0);
+      const ops = [];
+      for (let i = 0; i < 50; i++) ops.push(drv.byKey.get((await core.agg.getSlot(r.aggId, i)).key).op);
+      await base.restore();
+
+      // the draw with the first n seats' operators burning their stipend: its gas, or null if it cannot fit
+      const withBurners = async (n) => {
+        const snap = await takeSnapshot();
+        for (const op of ops.slice(0, n)) await op.setBomb(true);
+        let gas = null;
+        try {
+          const rc = await (await drawNow()).wait();
+          expect(skippedIn(rc)).to.equal(n);
+          gas = Number(rc.gasUsed);
+        } catch (e) {
+          expect(String(e.message)).to.match(/OutOfGas|out of gas|reverted/i);
+        }
+        await snap.restore();
+        return gas;
+      };
+      // three draws only: each burning draw is heavy for the test node (it traces every burned step)
+      const g10 = await withBurners(10);
+      if (g10 === null) {
+        await snapAll.restore();
+        expect.fail(`dispatchGas ${TRY_DISPATCH_GAS}: honest draw ${honest.toLocaleString()} gas, and not even 10 stipend-burning seats fit`);
+      }
+      const perSeat = Math.round((g10 - honest) / 10);
+      const gMin = await withBurners(MIN_BURNING_SEATS);
+      const lo = Math.min(50, Math.floor((TX_CAP - honest) / perSeat));   // estimate from the two figures
+      await snapAll.restore();
+      console.log(`      dispatchGas ${TRY_DISPATCH_GAS.toLocaleString()}: honest draw ${honest.toLocaleString()} gas (${(TX_CAP - honest).toLocaleString()} below the cap); ` +
+        `a seat that burns its stipend adds ~${perSeat.toLocaleString()}; ${MIN_BURNING_SEATS} such seats ` +
+        `${gMin === null ? "do NOT fit" : `fit (${gMin.toLocaleString()} gas)`}; by these figures about ${lo} of 50 would`);
+      expect(gMin, `${MIN_BURNING_SEATS} burning seats must fit`).to.not.equal(null);
+      report.headroom = report.headroom || {};
+      report.headroom[beacons ? "beacons" : "plain"] = { honest, perSeat, fits: lo };
+      expect(honest).to.be.lessThan(HONEST_DRAW_BUDGET);
     });
   }
 
