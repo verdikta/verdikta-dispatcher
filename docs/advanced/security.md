@@ -85,6 +85,7 @@ sent as the commit word, and the reveal carries `response` with the CID field `c
 - **The operator address** in the hash stops an arbiter copying another's commit.
 - **Commits are hidden** until promotion, and promoted arbiters are drawn at random from all commits, so committing first wins nothing.
 - **A bad reveal is ignored silently**: wrong hash, malformed `cid:salt`, a CID longer than 133 bytes, or a second reveal (a long answer is not a bad reveal: it is cut to the round's limit). It uses up that juror's single reveal request: there is no retry. Only `RevealReceived` is emitted, for accepted reveals.
+- **A requester cannot walk away from a jury for the base fees.** Seats that cannot fetch its material decline, and half of the K seats declining alike, blaming that material, ends the round with the unspent prepay kept for the arbiter pool (`getDecline`; the bounty escrow then fails the submission for good).
 - **Scores are capped** at 1e12 per value, and an answer is cut to 20, 6 or 1 values by the round's N (at most 13, at most 27, above), so aggregation cannot overflow and the finalizing reveal's gas is bounded (under 3.3M).
 
 ## Collusion and Jury Size

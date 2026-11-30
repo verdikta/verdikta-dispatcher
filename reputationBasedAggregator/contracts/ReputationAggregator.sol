@@ -92,7 +92,8 @@ contract ReputationAggregator is Ownable, ReentrancyGuardTransient, Pausable {
     uint8 private constant S_PROMOTED = 4;
     uint8 private constant S_REVEALED = 8;
     uint8 private constant S_COUNTED = 16;
-    uint8 private constant S_CLUSTER = 32;        // counted and in the cluster: its CID is one of the result's
+    uint8 private constant S_CLUSTER = 32;
+    uint8 private constant S_DECLINED = 64;   // answered the commit request with a decline (below)        // counted and in the cluster: its CID is one of the result's
 
     uint256 private constant MAX_CID_COUNT = 10;
     uint256 private constant MAX_CID_LENGTH = 100;
@@ -182,6 +183,7 @@ contract ReputationAggregator is Ownable, ReentrancyGuardTransient, Pausable {
         uint64 cls;
         uint96 minFee;        // s5: fee floor (item 8): each juror is paid max(posted fee, minFee)
         uint40 timeout;       // the request's round timeout, from the draw
+        uint32 declined;      // 0, or 1 + the decline value half of the K seats gave (blame | mode << 8)
         bytes32 sealedHash;   // s6
         string payload;
         uint128[] aggregated; // scores are clamped to MAX_SCORE < 2^40: two per word, lossless
@@ -190,6 +192,7 @@ contract ReputationAggregator is Ownable, ReentrancyGuardTransient, Pausable {
         mapping(uint256 => Slot) slots;
         mapping(uint256 => uint128[]) likes;
         mapping(uint256 => string) cids;
+        mapping(uint256 => uint256) declines;   // seats per decline value
     }
 
     // ------------------------------------------------------------------ errors
@@ -236,6 +239,8 @@ contract ReputationAggregator is Ownable, ReentrancyGuardTransient, Pausable {
     event RequesterRefunded(bytes32 indexed aggRequestId, address indexed requester, uint256 amount);
     event EthWithdrawn(address indexed payee, uint256 amount);
     /// @dev reason: 1 owner() reverted, 2 commit dispatch reverted, 3 reveal dispatch reverted, 4 keeper call reverted
+    event Declined(bytes32 indexed aggRequestId, uint256 pollIndex, uint8 blame, uint16 mode);
+    event DeclineQuorum(bytes32 indexed aggRequestId, uint8 blame, uint16 mode);
     event SlotSkipped(bytes32 indexed aggRequestId, uint256 pollIndex, uint8 reason);
 
     // ------------------------------------------------------------------ config
@@ -617,6 +622,32 @@ contract ReputationAggregator is Ownable, ReentrancyGuardTransient, Pausable {
             return;
         }
 
+        if (response.length == 2 && bytes(cid).length == 0) {
+            // ---------------- decline: "I cannot evaluate this", in place of a commit (it uses the
+            // seat's commit request). response = [blame, mode]. blame: 0 nobody's / the arbiter's own
+            // side, 1 the question (the request's first CID, a bounty creator's package), 2 the
+            // submitted material (the other CIDs, a hunter's work). mode is the arbiter code's
+            // own number for what went wrong (unreachable, too large, ...): the aggregator only
+            // compares it. A decline earns nothing and its seat is scored as one that did not
+            // commit. When half of the K seats give the same blame and mode, the round is over
+            // (settle is due at once) and its requester can read why (getDecline); with blame 2
+            // the unspent prepay goes to the arbiter pool, not back (settle). Before this a
+            // requester could keep its material offline after seeing the seats and try again for
+            // K base fees (jury shopping). Owner decision 2026-11-28.
+            uint256 blame = response[0];
+            uint256 mode = response[1];
+            if (r.phase != PH_COMMIT || blame > 2 || mode > type(uint16).max) return;
+            sl.flags |= S_DECLINED;
+            emit Declined(bytes32(id), s, uint8(blame), uint16(mode));
+            uint256 v = blame | (mode << 8);
+            if (2 * ++r.declines[v] >= r.K) {
+                r.declined = uint32(v + 1);
+                r.deadline = uint40(block.timestamp - 1);
+                emit DeclineQuorum(bytes32(id), uint8(blame), uint16(mode));
+            }
+            return;
+        }
+
         // ---------------- reveal (accepted until the deadline, also after finalization)
         if (r.phase != PH_REVEAL && r.phase != PH_FINAL) return;   // incl. CLOSING: no reveal requests yet
         if (sl.flags & (S_PROMOTED | S_REVEALED) != S_PROMOTED) return;
@@ -822,7 +853,9 @@ contract ReputationAggregator is Ownable, ReentrancyGuardTransient, Pausable {
                 r.rewardCredited += uint88(share * r.commits);
                 _refund(r, aggId, POOL);
             } else {
-                _refund(r, aggId, r.requester);
+                // half of the seats declined blaming the submitted material: not refunded
+                uint256 d = r.declined;
+                _refund(r, aggId, d != 0 && (d - 1) & 0xff == 2 ? POOL : r.requester);
             }
             emit EvaluationFailed(aggId, ph);   // phase it failed in: 3 commit, 4 promotion, 5 reveal
         }
@@ -844,7 +877,8 @@ contract ReputationAggregator is Ownable, ReentrancyGuardTransient, Pausable {
                 // seats (review 2026-11-28; checkJury also requires 2M > K). Downtime is the health
                 // calls' to catch. 2 * commits >= K implies commits >= 1 (K >= 1).
                 uint256 commits = r.commits;
-                if (f & (S_DISPATCHED | S_COMMITTED) == S_DISPATCHED && commits < r.M && 2 * commits >= r.K) {
+                // Not after a decline quorum: that failure is the request's.
+                if (f & (S_DISPATCHED | S_COMMITTED) == S_DISPATCHED && commits < r.M && 2 * commits >= r.K && r.declined == 0) {
                     code = T_NOCOMMIT_FAILED;
                 }
             } else if (ph == PH_CLOSING) {
@@ -948,6 +982,13 @@ contract ReputationAggregator is Ownable, ReentrancyGuardTransient, Pausable {
     function getJury(bytes32 aggId) external view returns (uint8 K, uint8 M, uint8 N, uint8 P, uint40 timeout) {
         Round storage r = rounds[uint256(aggId)];
         return (r.K, r.M, r.N, r.P, r.timeout);
+    }
+
+    /// @notice Whether half of the round's K seats declined with the same blame and mode (fulfill),
+    ///         and which. The round is then over: settle is due, and it settles as failed.
+    function getDecline(bytes32 aggId) external view returns (bool quorum, uint8 blame, uint16 mode) {
+        uint256 d = rounds[uint256(aggId)].declined;
+        if (d != 0) return (true, uint8(d - 1), uint16((d - 1) >> 8));
     }
 
     function isFailed(bytes32 aggId) external view returns (bool) {

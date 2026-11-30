@@ -243,6 +243,7 @@ function fulfill(bytes32 requestId, uint256[] memory response, string memory cid
 |---------|-------------------------------|-----------------|
 | Commit | `1:<cid>,<cid>,...[:<addendum>]` | `response = [commit hash]`, `cid = ""` |
 | Reveal | `2:<64 lowercase hex>`, the slot's commit hash | `response` = the committed scores (1 to 20 values), `cid = "<justification cid>:<32 hex salt>"` |
+| Decline (in place of a commit) | the commit request | `response = [blame, mode]`, `cid = ""` |
 
 - The commit hash is `keccak256(abi.encode(bytes32 aggId, address operator, uint256[] response, uint256 salt))`, where `operator` is the operator contract that calls `fulfill`. The salt is 128 bits, sent as 32 hex digits in either case. The reveal's `cid` is at most 133 bytes.
 - Anything that does not fit is ignored without a revert, and the request is used up: there is no retry. This covers:
@@ -251,6 +252,7 @@ function fulfill(bytes32 requestId, uint256[] memory response, string memory cid
     - a reveal with the wrong length or a malformed salt;
     - a reveal that does not match the commit.
 - After the deadline every answer is ignored.
+- **Declines (since 2026-11-28).** An arbiter that cannot evaluate answers its commit request with two values and no CID. `blame`: 0 nobody (or the arbiter's own side), 1 the question (the request's first CID), 2 the submitted material (its second CID). `mode` (at most 65,535) is the arbiter code's own number for what went wrong; the aggregator only compares it, so new modes need no contract change. A decline earns nothing, sets bit 64 of the slot's flags, emits `Declined(aggId, slot, blame, mode)`, and its seat is scored as one that did not commit. When **half of the K seats give the same blame and mode** (`2 × count ≥ K`), the round is over: `DeclineQuorum(aggId, blame, mode)` is emitted, later answers are ignored, `settle` is due at once, and the round settles as failed with nobody charged the −400. With blame 2 the unspent prepay goes to the arbiter pool, not back to the requester; with blame 0 or 1 it is refunded as in any round that failed for lack of commits. Why: a requester could keep its material offline after seeing the seats drawn and try again for the K base fees (jury shopping); honest seats hold most of a jury exactly when it wants to walk away. Limits: a cartel with half the seats can end a round this way (it could already fail it); a requester that serves its material to some seats and not others can keep the declines under half; and a decline is not proof, only agreement.
 - Reveal values above 1e12 are cut to 1e12. That is a sanity bound, not a scale: arbiters answer on a 0..1,000,000 scale today, the aggregator does not know a question's scale, and a consumer must refuse a result outside its own (the bounty escrow and stake attestation do). It was 1e34 until 2026-11-28, which let N − P + 1 counted reveals (2 of 4 on Small) put the cluster mean anywhere up to that and still be classed "close".
 - **A long answer is cut, not refused.** The longest answer kept is 20 values when the round's N is at most 13, 6 values when it is at most 27, and 1 value (the exact one-number cluster) above. The commit binds the whole answer; what is stored, clustered and returned is its first values up to the limit. N and the question are the requester's, so neither may cost an arbiter its reveal: before 2026-11-28 a reveal of more than 20 values was dropped (its arbiter then scored as a non-revealer), and N = 40 with 20 values made the finalizing reveal cost 10.1M gas, above an arbiter node's transaction gas limit (9M).
 - The N-th counted reveal pays for clustering, which grows with N squared and the answer's length, so the length kept depends on the round's N (below). Measured at optimizer runs 20 on 2026-11-28: a one-number Jumbo round (N = 27) 1.0M gas; N = 13 with 20 values 2.3M; N = 27 with 6 values 2.9M; N = 40 with one value 1.4M. `test/aggregator.reveals.test.js` holds the worst shape of each tier under 3.3M.
@@ -265,6 +267,9 @@ function getEvaluation(bytes32 aggId)
 // read (from each clustered slot's CID), not stored joined, so this call costs far more gas than
 // getResult on a large jury (about 150k against 30k at N = 27): a contract that only needs the scores
 // should call getResult.
+
+// Whether half of the K seats declined alike, and with what
+function getDecline(bytes32 aggId) external view returns (bool quorum, uint8 blame, uint16 mode)
 
 // The result alone
 function getResult(bytes32 aggId) external view returns (uint256[] memory aggregated, bool valid)

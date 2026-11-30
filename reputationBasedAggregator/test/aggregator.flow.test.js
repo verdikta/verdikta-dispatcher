@@ -449,6 +449,85 @@ describe("ReputationAggregator flow (items 14, 9 and 11)", function () {
       expect(await score(c.r.slots[5])).to.deep.equal([500, 500]);
     });
 
+    describe("declines (owner decision 2026-11-28: jury shopping)", () => {
+      const POOL = ethers.ZeroAddress;
+      const start = async () => { const r = await drv.request(); await drv.answerAll(r); return r; };
+
+      it("half of the K seats declining with the same blame and mode ends the round at once", async () => {
+        const r = await start();
+        await drv.decline(r, 0, 2, 7);
+        await drv.decline(r, 1, 2, 7);
+        expect([...(await agg.getDecline(r.aggId))]).to.deep.equal([false, 0n, 0n]);
+        await expect(agg.settle(r.aggId)).to.be.revertedWithCustomError(agg, "NotDue");
+        const rc = await drv.decline(r, 2, 2, 7);                              // the third of six
+        expect(eventArgs(rc, "DeclineQuorum").map((a) => [a.blame, a.mode])).to.deep.equal([[2n, 7n]]);
+        expect([...(await agg.getDecline(r.aggId))]).to.deep.equal([true, 2n, 7n]);
+        // over: a later commit or decline is ignored, and settle is due without waiting
+        await drv.commit(r, 3, V(600_000));
+        await drv.decline(r, 4, 2, 7);
+        expect(await flags(r, 3)).to.equal(1);
+        expect(await flags(r, 4)).to.equal(1);
+        expect(await flags(r, 0)).to.equal(1 | 64);                             // dispatched, declined
+        const poolBefore = await agg.ethOwed(POOL), reqBefore = await agg.ethOwed(requester.address);
+        const src = await drv.settle(r);
+        expect(await agg.isFailed(r.aggId)).to.equal(true);
+        // blame 2 (the submitted material): the unspent prepay goes to the arbiter pool, not back
+        expect(await agg.ethOwed(requester.address)).to.equal(reqBefore);
+        expect(await agg.ethOwed(POOL)).to.be.greaterThan(poolBefore);
+        // the failure is the request's: nobody is scored
+        for (let i = 0; i < 6; i++) expect(await score(r.slots[i]), `slot ${i}`).to.deep.equal([500, 500]);
+        void src;
+      });
+
+      it("blame 1 (the question) or 0 (nobody) on a quorum refunds the requester as any failed round", async () => {
+        for (const blame of [1, 0]) {
+          const r = await start();
+          for (const x of [0, 1, 2]) await drv.decline(r, x, blame, 3);
+          expect([...(await agg.getDecline(r.aggId))]).to.deep.equal([true, BigInt(blame), 3n]);
+          const before = await agg.ethOwed(requester.address);
+          await drv.settle(r);
+          expect(await agg.ethOwed(requester.address), `blame ${blame}`).to.be.greaterThan(before);
+        }
+      });
+
+      it("different blames or modes do not add up, and a malformed decline is ignored", async () => {
+        const r = await start();
+        await drv.decline(r, 0, 2, 7);
+        await drv.decline(r, 1, 2, 8);                                         // another mode
+        await drv.decline(r, 2, 1, 7);                                         // another blame
+        await drv.decline(r, 3, 3, 7);                                         // blame out of range: ignored
+        await drv.decline(r, 4, 2, 65536);                                     // mode out of range: ignored
+        expect([...(await agg.getDecline(r.aggId))]).to.deep.equal([false, 0n, 0n]);
+        expect(await flags(r, 3)).to.equal(1);
+        expect(await flags(r, 4)).to.equal(1);
+        // an ignored answer still used up the seat's commit request, as any malformed answer does
+        await expect(drv.commit(r, 3, V(600_000))).to.be.reverted;             // the operator: request already answered
+        expect(await flags(r, 3)).to.equal(1);
+      });
+
+      it("a decliner in a round that finishes anyway is a seat that did not commit (-50); with no quorum the failed-round rule is unchanged", async () => {
+        const r = await start();
+        await drv.decline(r, 5, 2, 7);
+        await commitAll(r, [0, 1, 2, 3, 4]);
+        await time.increase(Number(await agg.tPlus()) + 1);
+        await drv.closeCommits(r);
+        await drv.promote(r);
+        for (const x of drv.promotedSlots(r)) await drv.reveal(r, x);
+        await time.increase(301);
+        await drv.settle(r);
+        expect(await score(r.slots[5])).to.deep.equal([450, 500]);
+        // failed for lack of commits, half of K committed, one decline: no quorum, so -400 as before,
+        // for the decliner too (a decline must not be the cheap way out of it)
+        const r2 = await start();
+        await commitAll(r2, [0, 1, 2]);
+        await drv.decline(r2, 3, 2, 7);
+        await time.increase(301);
+        await drv.settle(r2);
+        expect((await score(r2.slots[3]))[0]).to.be.lessThan(200);
+        expect((await score(r2.slots[4]))[0]).to.be.lessThan(200);
+      });
+    });
+
     it("a juror down at round end that recovers before settlement is not charged", async () => {
       const r = await drv.request();
       await drv.answerAll(r, [5]);
