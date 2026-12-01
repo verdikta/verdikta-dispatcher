@@ -105,6 +105,7 @@ describe("security review (agg): beacon payments", function () {
     await keeper.setSelection(60, 400, 0);
     await H.installHistory();
     const evil = await (await ethers.getContractFactory("EvilBeacons")).deploy(attacker.address, 40);
+    await evil.setKeeper(await keeper.getAddress());
     await agg.setContracts(await keeper.getAddress(), await evil.getAddress());
     const drv = new RoundDriver(core, arbs, requester, { beacons: true });
     const r = await drv.requestOnly();

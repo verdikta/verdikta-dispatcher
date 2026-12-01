@@ -116,7 +116,7 @@ The aggregator reads `quorum()` when a request is made. The request's prepay cov
 
 - the keeper approves JuryBeacons (`setApproved`), so it can call `pickBeacons`;
 - JuryBeacons approves the aggregator;
-- the aggregator's `setContracts(keeper, beacons)` sets it. A zero `beacons` address turns beacons off, and a request with `withBeacons = true` then reverts.
+- the aggregator's `setContracts(keeper, beacons)` sets it. A zero `beacons` address turns beacons off, and a request with `withBeacons = true` then reverts. That includes every start on an open bounty or listing created with beacons, and the draw of a beacon round already requested: see the owner runbook in [ReputationAggregator](reputation-aggregator.md) before removing or swapping it. `setContracts` refuses a beacon contract whose `keeper()` is not the keeper it is set with.
 
 ## Events
 

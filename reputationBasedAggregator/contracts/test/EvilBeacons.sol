@@ -3,6 +3,13 @@ pragma solidity ^0.8.23;
 
 /// @notice A beacon contract (as a compromised owner could set) that reports more payees than the quorum
 contract EvilBeacons {
+    /// @dev the keeper this stand-in claims to be bound to (the aggregator's setContracts checks the pair)
+    address public keeper;
+
+    function setKeeper(address k) external {
+        keeper = k;
+    }
+
     uint8 public quorum = 2;
     uint256 public extra;
     address public payee;

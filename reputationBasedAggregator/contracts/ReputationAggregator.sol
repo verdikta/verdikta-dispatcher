@@ -11,6 +11,7 @@ import "./ScoringLib.sol";
 interface IOracleOwnerAgg { function owner() external view returns (address); }
 
 interface IJuryBeacons {
+    function keeper() external view returns (address);
     function quorum() external view returns (uint8);
     function start(bytes32 aggId, bytes32 seed, uint64 cls, uint256 atBlock, uint256 atTime, uint8 quorum_, uint256 maxFee)
         external
@@ -1058,8 +1059,13 @@ contract ReputationAggregator is Ownable, ReentrancyGuardTransient, Pausable {
     ///         change the keeper only when no round awaits settlement, and the beacon contract only when no
     ///         round is in its beacon stage. Not enforced on chain (owner runbook: docs/contracts/
     ///         reputation-aggregator.md, setContracts).
+    ///         A beacon contract is bound to one keeper for life (JuryBeacons.keeper is immutable), so
+    ///         the pair must match: with a new keeper and the old beacon contract, a beacon round's
+    ///         health calls went to the old keeper, where no node answers any more, and each such
+    ///         round ended with its whole prepay in the pool (review 2026-12-01).
     function setContracts(address keeper_, address beacons_) external onlyOwner {
         if (keeper_ == address(0)) revert InvalidConfig();
+        if (beacons_ != address(0) && IJuryBeacons(beacons_).keeper() != keeper_) revert InvalidConfig();
         (keeper, beacons) = (ReputationKeeper(keeper_), IJuryBeacons(beacons_));
     }
 

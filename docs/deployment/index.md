@@ -123,7 +123,7 @@ The LINK address is chosen by network (Base, Base Sepolia); local networks get a
 
 1. Deploys `ReputationKeeper(stakeToken)`, with the token from the variables above (a `TestToken` on local networks).
 2. Deploys `JuryBeacons(keeper)`. Its keeper is immutable.
-3. Wires them, each step skipped if already done:
+3. Wires them, each step skipped if already done (a first deployment only: the scripts keep recorded deployments and refuse to re-wire an aggregator that already has a keeper, so they are not a way to change a live setting; see the owner runbook in the aggregator reference):
    - `keeper.setApproved(aggregator, true)`: the aggregator selects juries and reports outcomes;
    - `keeper.setApproved(beacons, true)`: JuryBeacons picks beacons;
    - `beacons.setApproved(aggregator, true)`: the aggregator starts beacon stages;

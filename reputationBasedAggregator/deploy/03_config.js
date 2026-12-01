@@ -44,7 +44,14 @@ module.exports = async ({ ethers, getNamedAccounts, deployments, network }) => {
   await execute("ReputationAggregator", tx, "setParams", 3, 2, 250_000, 30_000, ethers.parseEther("0.0004"));
 
   console.log("Aggregator configured.");
+  // Run once per network (hardhat-deploy records the id below in deployments/<network>/.migrations.json).
+  // A later `hardhat deploy` used to run this again and silently reset whatever the owner had tuned
+  // since (T+, maxJury, settlePerRequest, the fee ceiling) to these launch values. To change a
+  // setting on a live aggregator, call its setter.
+  return true;
 };
+
+module.exports.id = "aggregator_launch_config_v2";
 
 module.exports.tags = ["config"];
 module.exports.dependencies = ["aggregator", "keeper"];

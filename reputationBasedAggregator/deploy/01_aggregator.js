@@ -37,7 +37,7 @@ module.exports = async ({ deployments, getNamedAccounts, network }) => {
   // are linked (DELEGATECALL) so the aggregator stays under the 24 KB code-size limit.
   const libs = {};
   for (const name of ["AggregatorLib", "ScoringLib"]) {
-    const lib = await deploy(name, { from: deployer, log: true, waitConfirmations: CONFIRMATIONS });
+    const lib = await deploy(name, { from: deployer, log: true, waitConfirmations: CONFIRMATIONS, skipIfAlreadyDeployed: true });
     libs[name] = lib.address;
     if (lib.newlyDeployed) await verifyContract(lib.address, [], `contracts/${name}.sol:${name}`);
   }
@@ -51,6 +51,10 @@ module.exports = async ({ deployments, getNamedAccounts, network }) => {
     libraries: libs,
     log: true,
     waitConfirmations: CONFIRMATIONS,
+    // A recorded deployment is kept even when the source has changed since: a second aggregator
+    // deployed by a routine re-run would have no rounds, no escrow and no application pointing at it.
+    // Replace one on purpose with --reset (nothing live) or by the migration runbook.
+    skipIfAlreadyDeployed: true,
   });
 
   if (result.newlyDeployed) {

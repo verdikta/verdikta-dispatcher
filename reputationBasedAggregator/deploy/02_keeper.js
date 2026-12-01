@@ -40,10 +40,15 @@ module.exports = async ({ deployments, getNamedAccounts, ethers, network }) => {
   console.log("Stake token:", TOKEN_ADDR);
 
   /* contracts --------------------------------------------------------------- */
-  const keeper = await deploy("ReputationKeeper", { ...opts, args: [TOKEN_ADDR] });
+  // skipIfAlreadyDeployed: without it hardhat-deploy deploys a NEW contract whenever the compiled
+  // bytecode differs from the recorded deployment (any edit to the source since), and the wiring
+  // below then pointed the live aggregator at an empty keeper: no arbiters, every request failing.
+  // To replace a contract on purpose, follow the swap runbook (docs/contracts/reputation-aggregator.md)
+  // or deploy with --reset on a network with nothing live.
+  const keeper = await deploy("ReputationKeeper", { ...opts, args: [TOKEN_ADDR], skipIfAlreadyDeployed: true });
   if (keeper.newlyDeployed) await verifyContract(keeper.address, [TOKEN_ADDR], "contracts/ReputationKeeper.sol:ReputationKeeper");
 
-  const beacons = await deploy("JuryBeacons", { ...opts, args: [keeper.address] });
+  const beacons = await deploy("JuryBeacons", { ...opts, args: [keeper.address], skipIfAlreadyDeployed: true });
   if (beacons.newlyDeployed) await verifyContract(beacons.address, [keeper.address], "contracts/JuryBeacons.sol:JuryBeacons");
 
   const agg = await deployments.getOrNull("ReputationAggregator");
@@ -67,6 +72,16 @@ module.exports = async ({ deployments, getNamedAccounts, ethers, network }) => {
   const curKeeper = await read("ReputationAggregator", "keeper");
   const curBeacons = await read("ReputationAggregator", "beacons");
   if (!eq(curKeeper, keeper.address) || !eq(curBeacons, beacons.address)) {
+    // An aggregator that already has a keeper is live: changing its keeper or beacon contract here
+    // would strand its rounds, its arbiters' registrations and (for beacons) open bounties. That is
+    // the owner's swap runbook, not a deploy step.
+    if (!eq(curKeeper, ethers.ZeroAddress) && process.env.ALLOW_REWIRE !== "1") {
+      throw new Error(
+        `[deploy/02_keeper] the aggregator is already wired to keeper ${curKeeper} and beacons ${curBeacons}; ` +
+        `this run would change them to ${keeper.address} and ${beacons.address}. Refusing: follow the swap runbook ` +
+        `(docs/contracts/reputation-aggregator.md), or set ALLOW_REWIRE=1 if nothing is live on this network.`
+      );
+    }
     await execute("ReputationAggregator", tx, "setContracts", keeper.address, beacons.address);
   }
   console.log(`Wired: aggregator ${agg.address}, keeper ${keeper.address}, beacons ${beacons.address}`);

@@ -60,6 +60,7 @@ describe("JuryBeacons (item 9's beacon flag)", function () {
     // liveness audit 2026-11-30: with two reads, a beacon contract answering 0 then 30 gave a round an
     // escrow for no beacons and 30 beacons to pay, and its settle then failed for good
     const flip = await (await ethers.getContractFactory("FlipQuorumBeacons")).deploy();
+    await flip.setKeeper(keeper.target);
     await agg.setContracts(keeper.target, flip.target);
     const off = await H.quote(agg, H.MAX_FEE, 0, false);
     expect(await H.quote(agg, H.MAX_FEE, 0, true)).to.equal(off);            // a first read: quorum 0
@@ -521,6 +522,22 @@ describe("JuryBeacons (item 9's beacon flag)", function () {
     expect(r.beacons.length).to.equal(4);                                      // at least the quorum is picked
     await drv.draw(r, { waitBlocks: 0 });
     expect(await phase(r)).to.equal(PH.COMMIT);
+  });
+
+  // Review 2026-12-01: a beacon contract is bound to one keeper for life. Set with another keeper, a
+  // beacon round's health calls went to the old keeper, nobody answered, and the prepay was forfeited.
+  it("setContracts refuses a beacon contract bound to another keeper, and takes the matching pair or none", async () => {
+    const Keeper = await ethers.getContractFactory("ReputationKeeper");
+    const other = await Keeper.deploy(await keeper.verdiktaToken());
+    const before = [await agg.keeper(), await agg.beacons()];
+    await expect(agg.setContracts(other.target, before[1])).to.be.revertedWithCustomError(agg, "InvalidConfig");
+    expect([await agg.keeper(), await agg.beacons()]).to.deep.equal(before);
+    const nb = await (await ethers.getContractFactory("JuryBeacons")).deploy(other.target);
+    await expect(agg.setContracts(keeper.target, nb.target)).to.be.revertedWithCustomError(agg, "InvalidConfig");
+    await agg.setContracts(other.target, nb.target);                       // the matching pair
+    await agg.setContracts(other.target, ethers.ZeroAddress);              // beacons off
+    await agg.setContracts(before[0], before[1]);
+    expect([await agg.keeper(), await agg.beacons()]).to.deep.equal(before);
   });
 
   it("documented constraint: swapping the beacon contract during a beacon stage strands the round until it is cancelled", async () => {
