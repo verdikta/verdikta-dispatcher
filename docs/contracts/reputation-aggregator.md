@@ -56,7 +56,7 @@ The constructor sets these values, and [`deploy/03_config.js`](https://github.co
 |---------|---------|--------------|-------------|
 | Largest K a request may ask for | 50 | `maxJury()` | `setLimits` |
 | Longest round timeout a request may ask for (a timeout above 1 day is refused even if this allows it) | 3,600 s | `maxTimeout()` | `setLimits` |
-| T+, the commit window after the draw; every timeout must exceed it, and a round keeps the T+ of its request | 155 s | `tPlus()` | `setLimits` |
+| T+, the commit window after the draw; every timeout must exceed it and be at least 300 s, and a round keeps the T+ of its request | 155 s | `tPlus()` | `setLimits` |
 | Bonus multiplier B (bonus = B × the juror's fee) | 3 | `bonusMultiplier()` | `setParams` |
 | Highest per-arbiter fee a request can offer (the fee ceiling) | 0.0004 ETH | `maxOracleFee()` | `setParams` |
 | Spread floor for the quality classes, on the 0..1,000,000 score scale | 30,000 | `spreadFloor()` | `setParams` |
@@ -349,7 +349,7 @@ The owner has no function that takes ETH out of the contract. The only code that
 
 ```solidity
 // Bounds on a request's jury: largest K, longest timeout, and T+ (seconds).
-// Reverts InvalidConfig() if maxJury_ == 0, tPlus_ == 0 or maxTimeout_ <= tPlus_.
+// Reverts InvalidConfig() if maxJury_ == 0, tPlus_ == 0, maxTimeout_ <= tPlus_ or maxTimeout_ < 300.
 // A maxTimeout_ above one day is accepted, but checkJury caps every request's timeout at
 // one day (AggregatorLib.MAX_TIMEOUT), so no request can use more
 function setLimits(uint8 maxJury_, uint40 maxTimeout_, uint40 tPlus_) external onlyOwner

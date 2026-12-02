@@ -132,7 +132,7 @@ Repeats happen when fewer than K arbiters are eligible, and also in a deep pool 
 
 Waiting for M+ commits and promoting at random from them is the main protection small rounds have against a cartel that commits first to win promotion. A Small round (6/5/4/3) closes at the 6th commit; a Jumbo round (50/38/27/17) at the 44th.
 
-The aggregator accepts a jury with `K ≥ M ≥ N ≥ P ≥ 1`, `N ≤ 40`, `P ≥ 2` unless `N = 1`, `K ≤ maxJury()` (50) and `K ≤ shortlistSize()` (60), and `tPlus() < timeout ≤ maxTimeout()` (3,600 s), and the timeout at most one day whatever `maxTimeout()` says; anything else reverts `BadJury()`. `getJury(aggId)` returns a round's jury.
+The aggregator accepts a jury with `K ≥ M ≥ N ≥ P ≥ 1`, `N ≤ 40`, `P ≥ 2` unless `N = 1`, `K ≤ maxJury()` (50) and `K ≤ shortlistSize()` (60), and `tPlus() < timeout ≤ maxTimeout()` with the timeout at least 300 s (so 300 s to 3,600 s), and the timeout at most one day whatever `maxTimeout()` says; anything else reverts `BadJury()`. `getJury(aggId)` returns a round's jury.
 
 ### The Cluster
 

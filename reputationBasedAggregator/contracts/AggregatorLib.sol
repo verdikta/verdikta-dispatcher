@@ -310,16 +310,21 @@ library AggregatorLib {
     ///      and at 20 outcomes clustering 40 reveals is ~8M gas), P >= 2 unless N = 1 (the cluster holds at
     ///      least the closest pair, and the escrow covers bonusMultiplier x P bonuses), K at most maxJury and
     ///      the keeper's shortlist (a larger K would fill with repeats from a full pool), and a timeout above
-    ///      T+ and at most maxTimeout.
+    ///      T+, of at least MIN_TIMEOUT and at most maxTimeout.
     /// @dev The longest round timeout any request may have, whatever the owner's maxTimeout: the keeper's
     ///      unbonding period (at least 2 days) assumes a round settles within a day of its draw.
     uint40 internal constant MAX_TIMEOUT = 1 days;
+    /// @dev The shortest round timeout any request may have (300 s), whatever T+ is. With a timeout barely
+    ///      above T+ (the mean + 2 SD of honest commit latency, 155 s) and M = K, a requester could make a
+    ///      round fail on one honest seat's ordinary latency, charge the seats that had not yet committed
+    ///      -400 each, and be refunded all but the base fees (review 2026-12-01).
+    uint40 internal constant MIN_TIMEOUT = 300;
 
     function checkJury(uint8 K, uint8 M, uint8 N, uint8 P, uint40 timeout, uint40 tPlus, uint8 maxJury, uint40 maxTimeout,
         uint256 shortlist) public pure
     {
         if (!(K >= M && 2 * uint256(M) > K && M >= N && N >= P && N >= 1 && N <= 40 && (P >= 2 || N == 1) && P >= 1) || K > maxJury
-            || K > shortlist || timeout <= tPlus || timeout > maxTimeout || timeout > MAX_TIMEOUT) revert BadJury();
+            || K > shortlist || timeout <= tPlus || timeout < MIN_TIMEOUT || timeout > maxTimeout || timeout > MAX_TIMEOUT) revert BadJury();
     }
 
     function bytes32ToHexLower(bytes32 data) public pure returns (string memory) {

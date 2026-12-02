@@ -53,7 +53,7 @@ interface IJuryBeacons {
  *   - getOutcomeScores (item 11): every counted reveal's score for one outcome, so a consumer can
  *     apply a Q-of-N rule (item 12).
  *   - a requester-set jury (item 15): K/M/N/P and the round timeout come with each request, within the
- *     owner's bounds (maxJury, at most the keeper's shortlist; maxTimeout; above T+), so one deployment
+ *     owner's bounds (maxJury, at most the keeper's shortlist; maxTimeout; above T+ and at least 300 s), so one deployment
  *     serves every bounty class; each new request settles due rounds within a budget of
  *     settlePerRequest x its own K slots;
  *   - a requester-set fee floor (item 8): each juror is paid max(its posted fee, minFee), and its bonus
@@ -1024,14 +1024,15 @@ contract ReputationAggregator is Ownable, ReentrancyGuardTransient, Pausable {
 
     // ================================================================== owner configuration
     /// @notice Bounds on the jury a request may ask for: the largest K, the longest timeout, and T+ (seconds,
-    ///         from measured honest commit latency: mean + 2 SD), which every timeout must exceed. Each request
+    ///         from measured honest commit latency: mean + 2 SD), which every timeout must exceed. A request's
+    ///         timeout must also be at least 300 s (AggregatorLib.MIN_TIMEOUT), so maxTimeout must be too. Each request
     ///         also checks K against the keeper's shortlist (a shortlist lowered after a request makes that
     ///         round's draw repeat arbiters). Every request's timeout is also capped at one day
     ///         (AggregatorLib.MAX_TIMEOUT, whatever maxTimeout says): the keeper's unbonding period (at least
     ///         2 days) assumes a round settles within a day of its draw. A round keeps the T+ of its
     ///         request, so changing T+ never strands a round in flight.
     function setLimits(uint8 maxJury_, uint40 maxTimeout_, uint40 tPlus_) external onlyOwner {
-        if (maxJury_ == 0 || tPlus_ == 0 || maxTimeout_ <= tPlus_) revert InvalidConfig();
+        if (maxJury_ == 0 || tPlus_ == 0 || maxTimeout_ <= tPlus_ || maxTimeout_ < AggregatorLib.MIN_TIMEOUT) revert InvalidConfig();
         (maxJury, maxTimeout, tPlus) = (maxJury_, maxTimeout_, tPlus_);
     }
 

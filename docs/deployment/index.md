@@ -134,7 +134,7 @@ The LINK address is chosen by network (Base, Base Sepolia); local networks get a
 #### Step 3: Configure (`deploy/03_config.js`, tag `config`)
 
 1. Checks that the keeper's `shortlistSize()` (60) is at least the largest jury.
-2. `aggregator.setLimits(50, 3600, 155)`: juries up to K = 50, timeouts up to 3,600 s, T+ 155 s (the measured mean plus two SDs of honest commit latency). Every request's timeout must exceed T+.
+2. `aggregator.setLimits(50, 3600, 155)`: juries up to K = 50, timeouts up to 3,600 s, T+ 155 s (the measured mean plus two SDs of honest commit latency). Every request's timeout must exceed T+ and be at least 300 s (fixed in the contract), so a requester cannot ask for a round that honest arbiters can barely commit in.
 3. `aggregator.setParams(3, 2, 250000, 30000, 0.0004 ETH)`: bonus multiplier 3, settle due rounds up to 2 × the request's K slots per request, a 250k-gas dispatch stipend, a spread floor of 30,000 (3 points), and a fee ceiling of 0.0004 ETH (`4e14` wei).
 
 The class presets (Small 6/5/4/3/300 s, Medium 8/5/4/3/300 s, Large 21/16/13/10/300 s, Jumbo 50/38/27/17/600 s with beacons) are not set on-chain: they live with the consumers (the bounty program's `shared/classPresets.js`). `JuryBeacons` keeps its defaults (4 polled, the first 2 used, 120 s), and the keeper its own (stake 100 VDKA, unbonding 2 days, call deadline 60 s, shortlist 60, `maxScan` 400; see [Reputation System](../advanced/reputation.md#configurable-parameters)). The draw and promote rewards (2 and 1 fees, 30 s requester priority, 120 s reveal window) are the aggregator's constructor defaults, changed with `setRewards`.

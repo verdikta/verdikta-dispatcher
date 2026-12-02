@@ -988,11 +988,12 @@ describe("ReputationAggregator flow (items 14, 9 and 11)", function () {
       ["Qm"], "", 500, H.MAX_FEE, 0, H.BASE_COST, 5, 1, false, j, { value: value ?? 10n ** 17n });
     const lib = () => core.aggLib;
 
-    it("refuses an unordered jury, P = 1 with N > 1, N above 40, and a timeout not above T+ or above maxTimeout", async () => {
+    it("refuses an unordered jury, P = 1 with N > 1, N above 40, and a timeout not above T+, below 300 s or above maxTimeout", async () => {
       for (const j of [H.jury(6, 5, 4, 1), H.jury(4, 5, 4, 3), H.jury(6, 5, 6, 3), H.jury(6, 5, 4, 5), H.jury(0, 0, 0, 0),
-                       H.jury(6, 5, 4, 3, 155), H.jury(6, 5, 4, 3, 3601), H.jury(50, 45, 41, 17, 600)]) {
+                       H.jury(6, 5, 4, 3, 155), H.jury(6, 5, 4, 3, 299), H.jury(6, 5, 4, 3, 3601), H.jury(50, 45, 41, 17, 600)]) {
         await expect(ask(j)).to.be.revertedWithCustomError(lib(), "BadJury");
       }
+      await ask(H.jury(6, 5, 4, 3, 300));                                       // AggregatorLib.MIN_TIMEOUT
       await ask(H.jury(1, 1, 1, 1, 300));                                       // one arbiter, one answer
       await ask(H.jury(50, 45, 40, 17, 600));                                   // N = 40 is the most
     });
@@ -1041,11 +1042,25 @@ describe("ReputationAggregator flow (items 14, 9 and 11)", function () {
       expect((await agg.getRoundInfo(r.aggId)).phase).to.equal(4n);
     });
 
-    it("setLimits: a jury of at least 1, T+ above 0 and below the longest timeout", async () => {
+    it("the shortest timeout is 300 s: M = K with a timeout just above T+ cannot be asked for (review 2026-12-01)", async () => {
+      // With timeout T+ + 1 and M = K, one seat's ordinary latency failed the round, charged every seat that
+      // had not committed -400 and refunded the requester all but the base fees.
+      for (const t of [156, 200, 299]) await expect(ask(H.jury(5, 5, 4, 3, t))).to.be.revertedWithCustomError(lib(), "BadJury");
+      await ask(H.jury(5, 5, 4, 3, 300));
+      await agg.setLimits(50, 3600, 60);                                        // a lower T+ does not lower the floor
+      await expect(ask(H.jury(5, 5, 4, 3, 299))).to.be.revertedWithCustomError(lib(), "BadJury");
+      await agg.setLimits(50, 3600, 400);                                       // a T+ above it still has to be exceeded
+      await expect(ask(H.jury(5, 5, 4, 3, 400))).to.be.revertedWithCustomError(lib(), "BadJury");
+      await ask(H.jury(5, 5, 4, 3, 401));
+    });
+
+    it("setLimits: a jury of at least 1, T+ above 0 and below the longest timeout, which is at least 300 s", async () => {
       await expect(agg.setLimits(0, 3600, 155)).to.be.revertedWithCustomError(agg, "InvalidConfig");
       await expect(agg.setLimits(50, 155, 155)).to.be.revertedWithCustomError(agg, "InvalidConfig");
       await expect(agg.setLimits(50, 3600, 0)).to.be.revertedWithCustomError(agg, "InvalidConfig");
       await expect(agg.connect(requester).setLimits(50, 3600, 155)).to.be.revertedWithCustomError(agg, "OwnableUnauthorizedAccount");
+      await expect(agg.setLimits(50, 299, 155)).to.be.revertedWithCustomError(agg, "InvalidConfig");   // below MIN_TIMEOUT
+      await agg.setLimits(50, 300, 155);
       await agg.setLimits(50, 3600, 120);
       expect([await agg.maxJury(), await agg.maxTimeout(), await agg.tPlus()]).to.deep.equal([50n, 3600n, 120n]);
     });
@@ -1345,14 +1360,14 @@ describe("ReputationAggregator flow (items 14, 9 and 11)", function () {
     });
 
     it("commits counts the commits received, and promote() extends the deadline to at least now + revealWindow", async () => {
-      drv.jury = H.jury(6, 5, 4, 3, 200);
+      drv.jury = H.jury(6, 5, 4, 3, 300);
       const r = await drv.request();
       await drv.answerAll(r);
       await commitAll(r, [0, 1]);
       expect((await info(r)).commits).to.equal(2n);
       await commitAll(r, [2, 3, 4, 5]);                                       // the M+-th closes
       expect((await info(r)).phase).to.equal(4n);
-      await time.increase(150);
+      await time.increase(200);
       const rc = await drv.promote(r);
       const i = await info(r);
       expect(i.phase).to.equal(5n);

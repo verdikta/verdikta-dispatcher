@@ -29,7 +29,7 @@ The examples share a few values.
 | ETH to send | `maxTotalFee(maxFee, minFee, withBeacons, K, P)` | For Small at the ceiling above: `15e13 × (6 + 3 × 3) + 15e13 × (2 + 1)` = 0.0027 ETH. A worst-case budget: the rest comes back as credit |
 | Aggregator | set at the v2 deployment | [Deployment Guide](../deployment/index.md) |
 
-A jury the aggregator accepts satisfies `K ≥ M ≥ N ≥ P ≥ 1`, `N ≤ 40`, `P ≥ 2` unless `N = 1`, `K ≤ maxJury()` (50 by default) and `K ≤` the keeper's `shortlistSize()` (60), and `tPlus() < timeout ≤ maxTimeout()` (155 s and 3,600 s by default), with the timeout never above one day (86,400 s) whatever `maxTimeout()` says. Anything else reverts with `BadJury()`.
+A jury the aggregator accepts satisfies `K ≥ M ≥ N ≥ P ≥ 1`, `2M > K`, `N ≤ 40`, `P ≥ 2` unless `N = 1`, `K ≤ maxJury()` (50 by default) and `K ≤` the keeper's `shortlistSize()` (60), and `tPlus() < timeout ≤ maxTimeout()` with the timeout at least 300 s (T+ is 155 s and `maxTimeout()` 3,600 s by default), with the timeout never above one day (86,400 s) whatever `maxTimeout()` says. Anything else reverts with `BadJury()`.
 
 Three more points apply to every example:
 
