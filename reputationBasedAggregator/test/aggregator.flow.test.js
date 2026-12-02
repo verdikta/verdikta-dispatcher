@@ -805,12 +805,14 @@ describe("ReputationAggregator flow (items 14, 9 and 11)", function () {
         if (str.length < 34 || i < 0 || str.length - i - 1 !== 32) return [false, "", 0n];
         const t = str.slice(i + 1);
         if (!/^[0-9a-fA-F]{32}$/.test(t)) return [false, "", 0n];
+        if (!/^[0-9A-Za-z]+$/.test(str.slice(0, i))) return [false, "", 0n];   // the CID: letters and digits only
         return [true, str.slice(0, i), BigInt("0x" + t)];
       };
       const kinds = { valid: 0, invalid: 0 };
       for (let k = 0; k < 600; k++) {
         const cidLen = Math.floor(rnd() * 70);
-        let cid = ""; for (let i = 0; i < cidLen; i++) cid += pick("QmXyz0123456789" + (rnd() < 0.2 ? ODD : ""));
+        const odd = rnd() < 0.15;                                                 // most CIDs are clean, so both answers are well covered
+        let cid = ""; for (let i = 0; i < cidLen; i++) cid += pick("QmXyzAZaz0123456789" + (odd && rnd() < 0.2 ? ODD : ""));
         let salt = ""; const sl = rnd() < 0.7 ? 32 : Math.floor(rnd() * 40);
         for (let i = 0; i < sl; i++) salt += rnd() < 0.01 ? pick(ODD) : pick(HEX);
         let str = rnd() < 0.9 ? `${cid}:${salt}` : cid + salt;
@@ -822,10 +824,29 @@ describe("ReputationAggregator flow (items 14, 9 and 11)", function () {
       }
       expect(kinds.valid).to.be.above(200);
       expect(kinds.invalid).to.be.above(150);
-      // boundary: a 1-char CID, the largest salt, and an extra colon inside the CID
+      // boundary: a 1-char CID, the largest salt, and an empty CID
       expect((await L.parseCidSalt("Q:" + "f".repeat(32)))[2]).to.equal(2n ** 128n - 1n);
-      expect((await L.parseCidSalt("a:b:" + "0".repeat(32)))[1]).to.equal("a:b");
       expect((await L.parseCidSalt(":" + "0".repeat(32)))[0]).to.equal(false);
+      // The CID is letters and digits only (review 2026-12-02). Every byte value, at the start, in the
+      // middle and at the end of the CID: accepted exactly when it is one of the 62.
+      const tail = ethers.toUtf8Bytes(":" + "0".repeat(32));
+      const iface = L.interface;
+      for (let c = 0; c < 256; c++) {
+        const fine = /^[0-9A-Za-z]$/.test(String.fromCharCode(c));
+        for (const body of [[c, 0x51, 0x6d], [0x51, c, 0x6d], [0x51, 0x6d, c], [c]]) {
+          // sent as raw bytes: a string that is not UTF-8 cannot be passed through ethers' encoder
+          const data = ethers.concat([iface.getFunction("parseCidSalt").selector,
+            ethers.AbiCoder.defaultAbiCoder().encode(["bytes"], [ethers.concat([new Uint8Array(body), tail])])]);
+          const out = await ethers.provider.call({ to: await L.getAddress(), data });
+          const [ok, cidBytes] = ethers.AbiCoder.defaultAbiCoder().decode(["bool", "bytes", "uint256"], out);
+          expect(ok, `byte ${c} in ${body}`).to.equal(fine);
+          expect(cidBytes).to.equal(fine ? ethers.hexlify(new Uint8Array(body)) : "0x");
+        }
+      }
+      for (const bad of ["a:b", "Qm,Qm", "Qm z", "Qm/x", "Qm-x", "Qm_x", "Qm.x"]) {
+        expect((await L.parseCidSalt(bad + ":" + "0".repeat(32)))[0], bad).to.equal(false);
+      }
+      expect((await L.parseCidSalt("bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi:" + "0".repeat(32)))[0]).to.equal(true);
       for (let k = 0; k < 20; k++) {
         const x = ethers.hexlify(ethers.randomBytes(32));
         expect(await L.bytes32ToHexLower(x)).to.equal(x.slice(2));

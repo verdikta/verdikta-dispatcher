@@ -82,4 +82,42 @@ describe("ReputationAggregator: what is kept of a reveal (review 2026-11-28, blo
     // an unfinished or unknown round: no result, no CIDs
     expect(await agg.getResult(ethers.zeroPadValue("0xffff", 32))).to.deep.equal([[], false]);
   });
+  // Review 2026-12-02: the commitment does not cover the CID, so a juror chose it freely at reveal, and
+  // it is copied into FulfillAIEvaluation, getEvaluation and the applications' events. A CID of bytes
+  // that are not UTF-8 cost nothing (the seat was clustered and paid) and made every ethers reader of
+  // those events throw on that log: the bounty server's sync and the stake indexer stopped for good.
+  it("a reveal whose CID is not letters and digits is not counted; the same seat can still reveal properly", async () => {
+    const { time } = require("@nomicfoundation/hardhat-network-helpers");
+    const drv = new RoundDriver(core, arbs, requester, { jury: jury(4) });
+    const r = await drv.request();
+    await drv.answerAll(r);
+    for (const sl of Object.keys(r.slots).map(Number)) await drv.commit(r, sl, H.vec(600_000));
+    if (!r.closing) { await time.increase(Number(await agg.tPlus()) + 1); await drv.closeCommits(r); }
+    await drv.promote(r);
+    const prom = drv.promotedSlots(r);
+    const revealed = async (sl) => (Number((await agg.getSlot(r.aggId, sl)).flags) & 8) !== 0;   // S_REVEALED
+
+    // sent as raw bytes in the string's place (the ABI encoding is the same; ethers will not encode them as a string)
+    const fulfilRaw = async (s, cidBytes) => {
+      const op = await ethers.getContractAt("TestOperator", s.revealReq.operator);
+      const data = H.abi.encode(["bytes32", "uint256[]", "bytes"], [s.revealReq.requestId, s.reveal, cidBytes]);
+      return (await op.connect(s.arb.node).fulfillOracleRequest2(s.revealReq.requestId, s.revealReq.payment, s.revealReq.callbackAddr,
+        s.revealReq.callbackFunctionId, s.revealReq.cancelExpiration, data, { gasLimit: 16_000_000 })).wait();
+    };
+    const first = r.slots[prom[0]];
+    const salt = ethers.toUtf8Bytes(":" + H.saltHex(first.salt));
+    for (const body of [[0x51, 0x6d, 0xff, 0xfe], ethers.toUtf8Bytes("QmA,QmB"), ethers.toUtf8Bytes("Qm\"x")]) {
+      // TestOperator consumes a request on its first fulfilment, as the real Operator does: each try needs a live one
+      const snap = await require("@nomicfoundation/hardhat-network-helpers").takeSnapshot();
+      await fulfilRaw(first, ethers.concat([new Uint8Array(body), salt]));
+      expect(await revealed(prom[0])).to.equal(false);
+      await snap.restore();
+    }
+    for (let i = 0; i < prom.length && i < 4; i++) await drv.reveal(r, prom[i]);
+    expect(await revealed(prom[0])).to.equal(true);
+    const [result, cids, valid] = await agg.getEvaluation(r.aggId);          // decodes: every CID in it is plain
+    expect(valid).to.equal(true);
+    expect(result.length).to.equal(2);
+    expect(cids).to.match(/^[0-9A-Za-z]+(,[0-9A-Za-z]+)*$/);
+  });
 });

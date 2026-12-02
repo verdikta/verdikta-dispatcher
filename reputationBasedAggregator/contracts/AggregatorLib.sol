@@ -217,7 +217,12 @@ library AggregatorLib {
 
     /// @dev Split a reveal's "cid:32hex" (a 128-bit salt, items 4 and 5) in one pass: (false, "", 0) if
     ///      malformed. The salt is the 32 chars after the last ':', so the input must end in ':' and 32 hex
-    ///      digits (either case), with a CID of at least 1 char before them. The CID is returned by
+    ///      digits (either case), with a CID of at least 1 char before them. The CID may hold only
+    ///      [0-9A-Za-z], which every CID a node pins is (base58 "Qm…", base32 "bafy…"). The commitment does
+    ///      not cover the CID, so a juror chooses it at reveal, and it goes out in the events of this
+    ///      contract and of the applications that copy it: with any bytes allowed, one reveal with bytes
+    ///      that are not UTF-8 made every indexer decoding those events fail on that log for good, and a
+    ///      ',' forged entries in the joined list (review 2026-12-02). The CID is returned by
     ///      shortening `packed` in place (no copy): fine for this public function, whose argument is the
     ///      caller's ABI-encoded copy, but an internal caller would see its string cut.
     function parseCidSalt(string memory packed)
@@ -240,8 +245,16 @@ library AggregatorLib {
                 }
                 salt := or(shl(4, salt), d)
             }
+            let c := sub(n, 33)                         // the CID's length
             if ok {
-                let c := sub(n, 33)
+                let q := add(b, 32)
+                for { let j := 0 } lt(j, c) { j := add(j, 1) } {
+                    let ch := byte(0, mload(add(q, j)))
+                    // '0'..'9', or a letter in either case (both differences wrap for anything else)
+                    if iszero(or(lt(sub(ch, 48), 10), lt(sub(or(ch, 0x20), 97), 26))) { ok := 0 break }
+                }
+            }
+            if ok {
                 mstore(b, c)                            // the CID: everything before the ':'
                 mstore(add(add(b, 32), c), 0)           // clean padding (the ':' and salt, inside b)
             }

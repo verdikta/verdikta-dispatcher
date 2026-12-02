@@ -55,7 +55,7 @@ function flagString(flags) {
   return ["D", "C", "P", "R", "K"].map((c, i) => (f & (1 << i) ? c : "-")).join("");
 }
 
-/** AggregatorLib.parseCidSalt on bytes: "<cid>:<32 hex>" with a non-empty cid -> {cid, salt} or null. */
+/** AggregatorLib.parseCidSalt on bytes: "<cid>:<32 hex>" with a non-empty cid of [0-9A-Za-z] -> {cid, salt} or null. */
 function parseRevealCid(packed) {
   const b = ethers.toUtf8Bytes(packed);
   const n = b.length;
@@ -68,6 +68,10 @@ function parseRevealCid(packed) {
     else if ((c | 0x20) >= 97 && (c | 0x20) <= 102) d = (c | 0x20) - 87;
     else return null;
     salt = (salt << 4n) | BigInt(d);
+  }
+  for (let j = 0; j < n - 33; j++) {
+    const c = b[j];
+    if (!((c >= 48 && c <= 57) || ((c | 0x20) >= 97 && (c | 0x20) <= 122))) return null;
   }
   return { cid: ethers.toUtf8String(b.slice(0, n - 33)), salt };
 }

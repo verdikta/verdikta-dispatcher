@@ -39,7 +39,9 @@ comparing the two ABIs and the code that calls them.
     - `aggId` is the request's `aggId` parameter, as `bytes32`.
     - `operator` is the operator contract that fulfills.
     - `response` is the `uint256[]` that will be revealed.
-  - **Salt:** 16 random bytes, fresh for every commit. The reveal CID is `cid:<32 hex>` (v1: 20 hex).
+  - **Salt:** 16 random bytes, fresh for every commit. The reveal CID is `cid:<32 hex>` (v1: 20 hex). The CID
+    part may hold only letters and digits (`[0-9A-Za-z]`, as every base58 or base32 CID is); a reveal
+    with any other character is ignored, like any other malformed reveal.
   - **Reveal request:** `2:<64 hex>`, the full commit hash in lowercase (v1: 32 hex). Look up the
     stored answer by it.
   - **One answer per request.** A malformed reveal still uses up the request, so there is no retry.

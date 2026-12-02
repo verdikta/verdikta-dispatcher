@@ -85,7 +85,8 @@ describe("v2 diagnostic scripts", function () {
       expect(V2.checkReveal({ aggId, operator: op, scores: long, cid, commitHash: c3, N: 40 })).to.include({ ok: true, cut: 20 });
       // the contract's parser agrees on the boundaries
       const L = core.aggLib;
-      for (const s of [cid, "QmX:" + "ab".repeat(10), ":" + H.saltHex(salt), "a:b:" + "F".repeat(32), "é:" + "0".repeat(32)]) {
+      for (const s of [cid, "QmX:" + "ab".repeat(10), ":" + H.saltHex(salt), "a:b:" + "F".repeat(32), "é:" + "0".repeat(32),
+        "Qm,Qm:" + "0".repeat(32), "bafyBEI0189:" + "0".repeat(32), "Qm z:" + "0".repeat(32)]) {
         const [cok, ccid, csalt] = await L.parseCidSalt(s);
         const p = V2.parseRevealCid(s);
         expect(!!p).to.equal(cok);
