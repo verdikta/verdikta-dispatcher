@@ -18,7 +18,7 @@ describe("ReputationKeeper: dense lists, eviction (review 2026-11-27, item 1)", 
   let core, keeper, token, arbs, fakeAgg, signers;
 
   const SP = (count, cls = 1) => ({
-    count, alpha: 500, maxFee: H.MAX_FEE, minFee: 0, estimatedBaseCost: H.BASE_COST, maxFeeBasedScalingFactor: 5, requestedClass: cls,
+    count, alpha: 500, maxFee: H.MAX_FEE, minFee: 0, estimatedBaseCost: H.BASE_COST, maxFeeBasedScalingFactor: 5, requestedClass: cls, excluded: 0,
   });
   async function at() {
     await ethers.provider.send("evm_mine", []);

@@ -33,7 +33,7 @@ describe("owner key compromise: keeper", function () {
     await ethers.provider.send("evm_mine", []);
     const b = await ethers.provider.getBlock((await ethers.provider.getBlockNumber()) - 1);
     const sel = await keeper.connect(attacker).selectArbiters.staticCall(
-      { count: 5, alpha: 500, maxFee: H.MAX_FEE, minFee: 0, estimatedBaseCost: H.BASE_COST, maxFeeBasedScalingFactor: 5, requestedClass: 1 },
+      { count: 5, alpha: 500, maxFee: H.MAX_FEE, minFee: 0, estimatedBaseCost: H.BASE_COST, maxFeeBasedScalingFactor: 5, requestedClass: 1, excluded: 0 },
       ethers.hexlify(ethers.randomBytes(32)), b.number, b.timestamp);
     expect(sel.map((s) => s.key)).to.deep.equal(Array(5).fill(evil.key));
   });

@@ -79,7 +79,7 @@ v2 does not check the operator's ERC-165 interface or its keeper list at registr
 
 **A head of 0** is for registration from a browser, which cannot hold the chain. The arbiter starts frozen in re-sync (flags 16 and 64), and its node's health job sets the chain with its first answer (see [Health Calls](#health-calls)).
 
-**A new key** starts with both scores at `points().start` (500). **A returning key** (after `completeExit`) keeps its scores and offenses, and takes its classes from the new registration. Each class takes a slot freed by an earlier exit before the list grows.
+**A new key** starts with both scores at `points().start` (500). **A returning key** (after `completeExit`) starts anew in the same way, with no offenses, and takes its classes from the new registration. Its owner could get the same by registering under another job ID, and a key therefore cannot carry scores out of the classes it earned them in (see the aggregator's [excluded classes](reputation-aggregator.md#excluded-classes)). A banned key never returns. Each class takes a slot freed by an earlier exit before the list grows.
 
 Emits `ArbiterRegistered(key, oracle, jobId, fee)`.
 
@@ -181,6 +181,8 @@ struct SelectParams {
     uint256 estimatedBaseCost;         // below maxFee
     uint256 maxFeeBasedScalingFactor;  // at least 1
     uint64 requestedClass;
+    uint256 excluded;                  // up to four class ids, 64 bits each from the low end (0 = none):
+                                       // an arbiter registered in any of them is not drawn
 }
 
 struct Selected { address oracle; bytes32 key; uint256 fee; }   // fee: posted fee as of atBlock

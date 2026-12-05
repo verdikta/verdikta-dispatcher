@@ -123,6 +123,18 @@ function requestAIEvaluationWithApproval(
 
 The function keeps its historical name. It is `payable`: the ETH travels with the call and there is no token approval.
 
+#### Excluded classes
+
+```solidity
+function setExcludedClasses(uint64[] calldata classes) external   // none to four class ids, none of them 0
+function excludedOf(address requester) view returns (uint256)     // 64 bits per class, 0 = none
+function excludedClasses(bytes32 aggId) view returns (uint256)    // what a round was requested with
+```
+
+A requester may name up to four classes its requests exclude. Each request copies the requester's list, and its jury is then drawn only from arbiters of `requestedClass` that are not also registered in an excluded class. An empty list clears it, and a change never reaches a round already requested. A contract sets the list and requests in one transaction; a wallet sets it once, or before a request that needs another list.
+
+Use it to leave out arbiters of a class you do not trust, for example a class where an arbiter raised its scores with its own requests. An arbiter takes its classes at registration and a returning key starts anew, so scores earned in a class cannot be carried out of it. With fewer arbiters left than K the seats repeat those left, as in any thin class; with none left the draw fails and the request is refunded. Beacons are picked from the whole class, since they supply randomness and not a verdict. Reverts with `BadInput()` for more than four classes or a class id of 0.
+
 #### Parameters
 
 | Parameter | Type | Description |
@@ -397,6 +409,7 @@ Amounts are in wei of ETH. A payment is a credit in `ethOwed`, collected with `w
 
 ```solidity
 event RequestFunded(bytes32 indexed aggRequestId, address indexed requester, uint256 fromCredit, uint256 fromValue);
+event ExcludedClassesSet(address indexed requester, uint64[] classes);
 event RequestAIEvaluation(bytes32 indexed aggRequestId, string[] cids);
 event SeedSealed(bytes32 indexed aggRequestId, bytes32 blockHash);
 event BeaconStageStarted(bytes32 indexed aggRequestId, uint256 beacons);

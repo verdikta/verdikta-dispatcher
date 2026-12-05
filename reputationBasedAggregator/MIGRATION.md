@@ -57,7 +57,8 @@ comparing the two ABIs and the code that calls them.
   - `requestExit` + `completeExit` (after the unbonding period: 2 days by default, never less)
     replace `deregisterOracle`. Either the operator owner or the keeper owner may run both, also for
     a frozen arbiter. `setPaused` replaces `setOracleActive`.
-  - A returning arbiter registers its classes again: exiting frees its slots.
+  - A returning arbiter registers its classes again: exiting frees its slots. It starts anew, with
+    both scores at the starting value and no offenses.
 - **Health calls** (`HealthCall(key, sentAt)` from the keeper).
   - Answer with `answerHealthCall(key, nextPreimage)` within `callDeadline` (60 s), from an authorized
     sender of the operator or its owner. Otherwise the arbiter is frozen until it answers.

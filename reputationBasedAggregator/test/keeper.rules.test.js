@@ -15,7 +15,7 @@ describe("ReputationKeeper rules (item 14)", function () {
   const apply = async (keys, codes, end) => keeper.connect(fakeAgg).applyOutcomes(keys, codes, end ?? (await time.latest()) + 1);
   const info = (k) => keeper.getArbiter(k);
   const SP = (count, maxFee = H.MAX_FEE) => ({
-    count, alpha: 500, maxFee, minFee: 0, estimatedBaseCost: H.BASE_COST, maxFeeBasedScalingFactor: 5, requestedClass: 1,
+    count, alpha: 500, maxFee, minFee: 0, estimatedBaseCost: H.BASE_COST, maxFeeBasedScalingFactor: 5, requestedClass: 1, excluded: 0,
   });
   // item 9: selection reads the state as of a past block, with an explicit seed
   // mine one block so the latest state is strictly in the past (eth_call runs at block.number = latest)
@@ -227,22 +227,66 @@ describe("ReputationKeeper rules (item 14)", function () {
       await keeper.completeExit(arbs[1].key);
     });
 
-    it("a returning key keeps its scores and offenses, and takes its classes from the new registration", async () => {
+    it("a returning key starts anew (scores at start, no offenses), and takes its classes from the new registration", async () => {
       const a0 = arbs[0];
       await apply([a0.key], [H.code(H.T.MISS_FINISHED, H.Q.FAR)]);           // 300 / 300
       await apply([a0.key], [H.code(H.T.MISS_FAILED)]);                       // offense 1
+      let v = await info(a0.key);
+      expect([Number(v.timeliness), Number(v.quality), Number(v.offenses)]).to.deep.equal([500, 300, 1]);
       await time.increase(2 * 24 * 3600);
       await keeper.requestExit(a0.key);
       await time.increase(8 * 24 * 3600);
       await keeper.completeExit(a0.key);
       await keeper.registerArbiter(a0.opAddr, a0.jobId, H.FEE, [2], a0.ch.head);
-      const v = await info(a0.key);
-      expect([Number(v.timeliness), Number(v.quality), Number(v.offenses)]).to.deep.equal([500, 300, 1]);
+      v = await info(a0.key);
+      expect([Number(v.timeliness), Number(v.quality), Number(v.offenses)]).to.deep.equal([500, 500, 0]);
       expect(await keeper.slotIn(a0.key, 1)).to.equal(0n);                  // its class 1 slot was freed
       expect(await keeper.freeSlotCount(1)).to.equal(1n);
       expect(await keeper.classSize(1)).to.equal(12n);
       expect(await keeper.slotIn(a0.key, 2)).to.equal(1n);
       expect(await keeper.classSize(2)).to.equal(1n);
+    });
+
+    it("a returning key does not bring raised scores back either: gains made in one class cannot be carried to another", async () => {
+      const a0 = arbs[0];
+      for (let i = 0; i < 5; i++) await apply([a0.key], [H.code(H.T.DELIVERED, H.Q.CLOSE)]);
+      const before = await info(a0.key);
+      expect(Number(before.quality)).to.be.above(500);
+      await keeper.requestExit(a0.key);
+      await time.increase(2 * DAY + 1);
+      await keeper.completeExit(a0.key);
+      await keeper.registerArbiter(a0.opAddr, a0.jobId, H.FEE, [1], a0.ch.head);
+      const v = await info(a0.key);
+      expect([Number(v.timeliness), Number(v.quality), Number(v.offenses)]).to.deep.equal([500, 500, 0]);
+    });
+
+    it("selection leaves out arbiters registered in an excluded class, whatever their other classes", async () => {
+      // arbs[0..2] leave and return in classes [1, 555]; arbs[3] in [1, 777]; the rest stay in class 1 only
+      for (const [i, extra] of [[0, 555], [1, 555], [2, 555], [3, 777]]) {
+        await keeper.requestExit(arbs[i].key);
+      }
+      await time.increase(2 * DAY + 1);
+      for (const [i, extra] of [[0, 555], [1, 555], [2, 555], [3, 777]]) {
+        await keeper.completeExit(arbs[i].key);
+        await keeper.registerArbiter(arbs[i].opAddr, arbs[i].jobId, H.FEE, [1, extra], arbs[i].ch.head);
+      }
+      const when = await at();
+      const pick = async (excluded, count = 12) =>
+        new Set((await keeper.connect(fakeAgg).selectArbiters.staticCall({ ...SP(count), excluded }, rndSeed(), ...when)).map((x) => x.key));
+      const farm = arbs.slice(0, 3).map((a) => a.key);
+      const all = await pick(0n);
+      expect(all.size).to.equal(arbs.length);
+      const no555 = await pick(555n);
+      expect(no555.size).to.equal(arbs.length - 3);
+      for (const k of farm) expect(no555.has(k)).to.equal(false);
+      expect(no555.has(arbs[3].key)).to.equal(true);
+      const both = await pick((555n << 64n) | 777n);                          // two classes, packed 64 bits each
+      expect(both.size).to.equal(arbs.length - 4);
+      expect(both.has(arbs[3].key)).to.equal(false);
+      expect((await pick(999n)).size).to.equal(arbs.length);                  // a class nobody is in
+      // excluding the requested class itself leaves nobody
+      await expect(keeper.connect(fakeAgg).selectArbiters.staticCall({ ...SP(6), excluded: 1n }, rndSeed(), ...when))
+        .to.be.revertedWithCustomError(keeper, "NoEligibleArbiters");
     });
 
     it("a banned key leaves a tombstone and cannot register again", async () => {

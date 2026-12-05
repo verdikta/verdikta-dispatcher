@@ -185,7 +185,8 @@ contract ReputationAggregator is Ownable, ReentrancyGuardTransient, Pausable {
         uint96 minFee;        // s5: fee floor (item 8): each juror is paid max(posted fee, minFee)
         uint40 timeout;       // the request's round timeout, from the draw
         uint32 declined;      // 0, or 1 + the decline value half of the K seats gave (blame | mode << 8)
-        bytes32 sealedHash;   // s6
+        uint256 excluded;     // s6: the requester's excluded classes at the request (see excludedOf)
+        bytes32 sealedHash;   // s7
         string payload;
         uint128[] aggregated; // scores are clamped to MAX_SCORE < 2^40: two per word, lossless
         uint128[] median;
@@ -215,6 +216,7 @@ contract ReputationAggregator is Ownable, ReentrancyGuardTransient, Pausable {
 
     // ------------------------------------------------------------------ events
     event RequestAIEvaluation(bytes32 indexed aggRequestId, string[] cids);
+    event ExcludedClassesSet(address indexed requester, uint64[] classes);
     event RequestFunded(bytes32 indexed aggRequestId, address indexed requester, uint256 fromCredit, uint256 fromValue);
     event CommitReceived(bytes32 indexed aggRequestId, uint256 pollIndex, bytes32 commitHash);
     event CommitPhaseComplete(bytes32 indexed aggRequestId, uint256 promoted);
@@ -288,6 +290,10 @@ contract ReputationAggregator is Ownable, ReentrancyGuardTransient, Pausable {
     ///         (one fulfilment per request, from its operator only); 0 after
     mapping(bytes32 => uint256) public requestRef;
     mapping(address => uint256) public ethOwed;
+    /// @notice The classes each requester excludes (setExcludedClasses): up to four class ids, 64 bits each
+    ///         from the low end, 0 = none. A request copies its requester's value, so a later change
+    ///         does not touch a round already requested.
+    mapping(address => uint256) public excludedOf;
     uint256[] public settleQueue;
     uint256 public settleHead;
 
@@ -297,6 +303,25 @@ contract ReputationAggregator is Ownable, ReentrancyGuardTransient, Pausable {
     }
 
     // ================================================================== request
+    /// @notice Set the classes the caller's requests exclude from now on (none to four class ids, none 0;
+    ///         an empty list clears them). A request then draws its jury only from arbiters of its class
+    ///         that are not also registered in an excluded class. A requester uses it to leave out
+    ///         arbiters of a class it does not trust, for example one where scores were raised by an
+    ///         arbiter's own requests: a key takes its classes at registration and a returning key
+    ///         starts anew, so scores earned in a class cannot be carried out of it. A contract sets it
+    ///         and requests in one transaction. Beacons are picked from the whole class: they supply
+    ///         randomness, not a verdict.
+    function setExcludedClasses(uint64[] calldata classes) external {
+        if (classes.length > 4) revert BadInput();
+        uint256 ex;
+        for (uint256 i = 0; i < classes.length; i++) {
+            if (classes[i] == 0) revert BadInput();
+            ex = ex << 64 | classes[i];
+        }
+        excludedOf[msg.sender] = ex;
+        emit ExcludedClassesSet(msg.sender, classes);
+    }
+
     function requestAIEvaluationWithApproval(
         string[] memory cids,
         string memory addendumText,
@@ -355,6 +380,8 @@ contract ReputationAggregator is Ownable, ReentrancyGuardTransient, Pausable {
         r.effMaxFee = uint96(effMaxFee);
         r.baseCost = uint96(estimatedBaseCost);
         r.cls = requestedClass;
+        uint256 ex = excludedOf[msg.sender];
+        if (ex != 0) r.excluded = ex;
         r.minFee = uint96(minFee);
         r.timeout = j.timeout;
         r.windowEnd = tPlus;  // the T+ this timeout was checked against; the draw adds its time
@@ -483,7 +510,7 @@ contract ReputationAggregator is Ownable, ReentrancyGuardTransient, Pausable {
         (uint256 atB, uint256 atT) = (r.requestBlock, r.requestTime);
         uint256 g = gasleft();
         try keeper.selectArbiters(
-            ReputationKeeper.SelectParams(r.K, r.alpha, eff, r.minFee, r.baseCost, r.scaling, r.cls), seed, atB, atT
+            ReputationKeeper.SelectParams(r.K, r.alpha, eff, r.minFee, r.baseCost, r.scaling, r.cls, r.excluded), seed, atB, atT
         ) returns (ReputationKeeper.Selected[] memory s_) {
             sel = s_;
         } catch {
@@ -987,6 +1014,11 @@ contract ReputationAggregator is Ownable, ReentrancyGuardTransient, Pausable {
     }
 
     /// @notice The jury a round was requested with (zero for an unknown round)
+    /// @notice The classes a round excludes (its requester's excludedOf at the request).
+    function excludedClasses(bytes32 aggId) external view returns (uint256) {
+        return rounds[uint256(aggId)].excluded;
+    }
+
     function getJury(bytes32 aggId) external view returns (uint8 K, uint8 M, uint8 N, uint8 P, uint40 timeout) {
         Round storage r = rounds[uint256(aggId)];
         return (r.K, r.M, r.N, r.P, r.timeout);

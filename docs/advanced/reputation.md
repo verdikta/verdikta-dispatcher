@@ -20,7 +20,9 @@ Reputation lives in the [ReputationKeeper](../contracts/reputation-keeper.md). O
 | Start (a new arbiter, and a score after a block) | 500 | `setPoints(Points)` (`start`) |
 | Maximum (scores are clamped) | 1000 | `setPoints` (`cap`) |
 
-A returning arbiter (the same operator and job ID registering again after `completeExit`) keeps its scores and offenses; only a new key starts at 500.
+A returning arbiter (the same operator and job ID registering again after `completeExit`) starts anew like a new key: both scores at 500 and no offenses. Unbonding takes at least 2 days, a blocked key cannot complete its exit until the block ends, and a banned key never returns.
+
+Scores are per key, not per class, so an arbiter could raise them with its own requests in a class nobody else serves. A requester that does not trust a class can exclude it: `ReputationAggregator.setExcludedClasses` leaves every arbiter registered in that class out of the requester's juries, and because a returning key starts anew, the scores cannot be carried out of the class.
 
 ## Table 1: Points per Round
 

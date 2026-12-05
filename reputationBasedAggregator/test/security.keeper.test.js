@@ -10,7 +10,7 @@ describe("ReputationKeeper security PoCs", function () {
   let core, keeper, token, arbs, fakeAgg, signers;
 
   const SP = (count, maxFee = H.MAX_FEE) => ({
-    count, alpha: 500, maxFee, minFee: 0, estimatedBaseCost: H.BASE_COST, maxFeeBasedScalingFactor: 5, requestedClass: 1,
+    count, alpha: 500, maxFee, minFee: 0, estimatedBaseCost: H.BASE_COST, maxFeeBasedScalingFactor: 5, requestedClass: 1, excluded: 0,
   });
   async function at() {
     await ethers.provider.send("evm_mine", []);

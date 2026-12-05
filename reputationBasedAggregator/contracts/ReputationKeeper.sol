@@ -182,6 +182,8 @@ contract ReputationKeeper is Ownable {
         uint256 estimatedBaseCost;
         uint256 maxFeeBasedScalingFactor;
         uint64 requestedClass;
+        uint256 excluded;             // up to four class ids, 64 bits each from the low end (0 = none):
+                                      // an arbiter registered in any of them is not drawn
     }
 
     // ------------------------------------------------------------------ errors
@@ -548,8 +550,12 @@ contract ReputationKeeper is Ownable {
 
     // ================================================================== registration, stake, exit
     /// @param chainHead hash-chain head H^n(seed); health answers reveal successive preimages.
-    /// @dev A returning key (after completeExit) keeps its scores and offenses: only a new key starts at
-    ///      `start`. Its slots were freed at the exit, so `classes` sets its classes afresh, each taking a
+    /// @dev A returning key (after completeExit) starts anew, like a new key: both scores at `start` and
+    ///      no offenses. Its owner could get the same by registering under another job id, so keeping
+    ///      the old record bound only those who did not; and a key cannot carry scores out of the classes
+    ///      it earned them in, which is what lets a request exclude a class (SelectParams.excluded). A
+    ///      banned key never returns, and a blocked one cannot complete its exit until the block ends.
+    ///      Its slots were freed at the exit, so `classes` sets its classes afresh, each taking a
     ///      freed slot if one is waiting (see the contract notes on slot reuse).
     function registerArbiter(address oracle, bytes32 jobId, uint64 fee, uint64[] calldata classes, bytes32 chainHead)
         external
@@ -565,18 +571,14 @@ contract ReputationKeeper is Ownable {
         if (!verdiktaToken.transferFrom(msg.sender, address(this), req)) revert TransferFailed();
 
         Meta storage m = metas[key];
-        bool returning = cks[key].length > 0;
         m.oracle = oracle;
-        if (!returning) m.cleanFrom = uint40(block.timestamp);
+        m.cleanFrom = uint40(block.timestamp);
+        m.offenses = 0;
         m.exitAt = 0;
         m.stake = uint96(req);
         m.jobId = jobId;
         _setHead(key, chainHead);
-        if (!returning) {
-            uint16 st = points.start;
-            c.quality = st;
-            c.timeliness = st;
-        }
+        c.quality = c.timeliness = points.start;
         c.flags = F_REGISTERED;
         c.fee = fee;
         c.callSentAt = 0;
@@ -875,6 +877,20 @@ contract ReputationKeeper is Ownable {
         return w;
     }
 
+    /// @dev Whether `key` is registered in one of the classes packed in `ex` (SelectParams.excluded).
+    ///      Its classes are read as they are now, which is as they were at the draw's block B: they
+    ///      change only by completeExit and a new registration, a key eligible at B was not exiting,
+    ///      unbonding is at least MIN_UNBONDING (2 days) and a draw reads a B at most MAX_DRAW_AGE old.
+    function _excluded(bytes32 key, uint256 ex) internal view returns (bool) {
+        if (ex == 0) return false;
+        uint64[] storage cs = classesOf[key];
+        for (uint256 i = 0; i < cs.length; i++) {
+            uint64 cl = cs[i];
+            for (uint256 e = ex; e != 0; e >>= 64) if (uint64(e) == cl) return true;
+        }
+        return false;
+    }
+
     /**
      * @notice Select `count` arbiters from the state as of block `atBlock` (timestamp `atTime`), using
      *         only `seed` for randomness, then send health calls to the jurors and `liveRandom` other
@@ -912,7 +928,7 @@ contract ReputationKeeper is Ownable {
             bytes32 key = _slot(list, _nextPos(wk), atBlock, dirty);
             if (key == bytes32(0)) continue;          // a hole (counts as a visit)
             Ck memory c = _at(key, atBlock);
-            if (_eligibleAt(c, sp.maxFee, atTime)) {
+            if (_eligibleAt(c, sp.maxFee, atTime) && !_excluded(key, sp.excluded)) {
                 sk[m] = key;
                 fees[m] = c.fee;
                 uint256 wi = _weight(c, sp);
