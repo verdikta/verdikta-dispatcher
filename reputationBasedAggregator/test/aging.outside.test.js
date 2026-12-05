@@ -32,7 +32,7 @@ const med = (xs) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)];
       await core.keeper.registerArbiter(await op.getAddress(), jobId, H.FEE, [1], ch.head);
       arbs.push({ op, opAddr: await op.getAddress(), jobId, key: await core.keeper.keyOf(await op.getAddress(), jobId), node, ch });
     }
-    const drv = new RoundDriver(core, arbs, requester, { jury: H.jury(6, 5, 4, 3, 300) });
+    const drv = new RoundDriver(core, arbs, requester, { jury: H.jury(6, 5, 4, 3, 900) });
     const marks = new Set([1, 10, 30, 60, 120, ROUNDS]);
     for (let i = 1; i <= ROUNDS; i++) {
       drv.gas = {};
@@ -76,7 +76,7 @@ const med = (xs) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)];
     const g1 = Number((await core.keeper.eligibleCount.estimateGas(1, H.MAX_FEE)));
     report.push(["churn", { peak: PEAK, active: kept.length, classSize, freeSlots: free, scansAll: await core.keeper.scansAll(1), eligibleCountGasPeak: g0, eligibleCountGasAfter: g1 }]);
     // jury draws from the thinned list: how many distinct arbiters does a Large / Jumbo jury get?
-    for (const [name, j] of [["Small", H.jury(6, 5, 4, 3, 300)], ["Large", H.jury(21, 16, 13, 10, 300)], ["Jumbo", H.jury(50, 38, 27, 17, 600)]]) {
+    for (const [name, j] of [["Small", H.jury(6, 5, 4, 3, 900)], ["Large", H.jury(21, 16, 13, 10, 900)], ["Jumbo", H.jury(50, 38, 27, 17, 900)]]) {
       const drv = new RoundDriver(core, kept, requester, { jury: j });
       const distinct = [];
       const gas = [];

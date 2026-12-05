@@ -20,7 +20,7 @@ The examples share a few values.
 
 | Value | Used here | Where it comes from |
 |-------|-----------|---------------------|
-| Jury | Small: `K 6, M 5, N 4, P 3`, timeout 300 s | The bounty program's class presets ([`shared/classPresets.js`](https://github.com/verdikta/verdikta-applications/blob/beacon/example-bounty-program/shared/classPresets.js)): Small 6/5/4/3/300 s, Medium 8/5/4/3/300 s, Large 21/16/13/10/300 s, Jumbo 50/38/27/17/600 s with beacons. They are application presets, not protocol constants: any jury the aggregator accepts will do (see below) |
+| Jury | Small: `K 6, M 5, N 4, P 3`, timeout 900 s | The bounty program's class presets ([`shared/classPresets.js`](https://github.com/verdikta/verdikta-applications/blob/beacon/example-bounty-program/shared/classPresets.js)): Small 6/5/4/3/900 s, Medium 8/5/4/3/900 s, Large 21/16/13/10/900 s, Jumbo 50/38/27/17/900 s with beacons. They are application presets, not protocol constants: any jury the aggregator accepts will do (see below) |
 | Fee ceiling per arbiter (`maxFee`) | 0.00015 ETH (`15e13` wei) | Arbiters that post a higher fee are not eligible. A value above the contract's `maxOracleFee()` (0.0004 ETH by default) is lowered to it |
 | Fee floor (`minFee`) | 0 (none) | Each juror is paid at least this. See [Fee Mechanisms](../advanced/fees.md#the-fee-floor) |
 | Base cost (`estimatedBaseCost`) | `8e9` wei | Must be below the fee ceiling in effect, or the request reverts with `BadInput()` |
@@ -29,7 +29,7 @@ The examples share a few values.
 | ETH to send | `maxTotalFee(maxFee, minFee, withBeacons, K, P)` | For Small at the ceiling above: `15e13 × (6 + 3 × 3) + 15e13 × (2 + 1)` = 0.0027 ETH. A worst-case budget: the rest comes back as credit |
 | Aggregator | set at the v2 deployment | [Deployment Guide](../deployment/index.md) |
 
-A jury the aggregator accepts satisfies `K ≥ M ≥ N ≥ P ≥ 1`, `2M > K`, `N ≤ 40`, `P ≥ 2` unless `N = 1`, `K ≤ maxJury()` (50 by default) and `K ≤` the keeper's `shortlistSize()` (60), and `tPlus() < timeout ≤ maxTimeout()` with the timeout at least 300 s (T+ is 155 s and `maxTimeout()` 3,600 s by default), with the timeout never above one day (86,400 s) whatever `maxTimeout()` says. Anything else reverts with `BadJury()`.
+A jury the aggregator accepts satisfies `K ≥ M ≥ N ≥ P ≥ 1`, `2M > K`, `N ≤ 40`, `P ≥ 2` unless `N = 1`, `K ≤ maxJury()` (50 by default) and `K ≤` the keeper's `shortlistSize()` (60), and `tPlus() < timeout ≤ maxTimeout()` with the timeout at least 900 s (T+ is 155 s and `maxTimeout()` 3,600 s by default), with the timeout never above one day (86,400 s) whatever `maxTimeout()` says. Anything else reverts with `BadJury()`.
 
 Three more points apply to every example:
 
@@ -157,9 +157,9 @@ contract ContentModerator {
         aggregator = IReputationAggregator(_aggregator);
     }
 
-    // Small: 6 drawn, 5 promoted, 4 counted, a cluster of 3, 300 s from the draw
+    // Small: 6 drawn, 5 promoted, 4 counted, a cluster of 3, 900 s from the draw
     function jury() public pure returns (IReputationAggregator.Jury memory) {
-        return IReputationAggregator.Jury({K: 6, M: 5, N: 4, P: 3, timeout: 300});
+        return IReputationAggregator.Jury({K: 6, M: 5, N: 4, P: 3, timeout: 900});
     }
 
     // Worst-case ETH to send with moderateContent()
@@ -241,7 +241,7 @@ contract DisputeResolver {
     }
 
     function _jury() internal pure returns (IReputationAggregator.Jury memory) {
-        return IReputationAggregator.Jury({K: 8, M: 5, N: 4, P: 3, timeout: 300});   // Medium
+        return IReputationAggregator.Jury({K: 8, M: 5, N: 4, P: 3, timeout: 900});   // Medium
     }
 
     function prepayment() public view returns (uint256) {
@@ -314,7 +314,7 @@ contract QualityArbitration {
     }
 
     function _jury() internal pure returns (IReputationAggregator.Jury memory) {
-        return IReputationAggregator.Jury({K: 21, M: 16, N: 13, P: 10, timeout: 300});   // Large
+        return IReputationAggregator.Jury({K: 21, M: 16, N: 13, P: 10, timeout: 900});   // Large
     }
 
     // 4e14 x (21 + 3 x 10) + 4e14 x (2 + 1) = 0.0216 ETH with the default settings
@@ -369,7 +369,7 @@ contract EventDrivenIntegration {
     function submitForEvaluation(string[] calldata evidence) external payable returns (bytes32 requestId) {
         requestId = aggregator.requestAIEvaluationWithApproval{value: msg.value}(
             evidence, "", 500, MAX_FEE, 0, BASE_COST, 5, 128, false,
-            IReputationAggregator.Jury({K: 6, M: 5, N: 4, P: 3, timeout: 300})
+            IReputationAggregator.Jury({K: 6, M: 5, N: 4, P: 3, timeout: 900})
         );
 
         requesterOf[requestId] = msg.sender;
@@ -509,10 +509,10 @@ const HISTORY = 8191n;       // blocks for which blockhash(B+1) stays readable (
 
 // The bounty program's presets (application settings, not protocol constants)
 export const JURIES = {
-    small:  { K: 6,  M: 5,  N: 4,  P: 3,  timeout: 300 },
-    medium: { K: 8,  M: 5,  N: 4,  P: 3,  timeout: 300 },
-    large:  { K: 21, M: 16, N: 13, P: 10, timeout: 300 },
-    jumbo:  { K: 50, M: 38, N: 27, P: 17, timeout: 600 }   // with beacons
+    small:  { K: 6,  M: 5,  N: 4,  P: 3,  timeout: 900 },
+    medium: { K: 8,  M: 5,  N: 4,  P: 3,  timeout: 900 },
+    large:  { K: 21, M: 16, N: 13, P: 10, timeout: 900 },
+    jumbo:  { K: 50, M: 38, N: 27, P: 17, timeout: 900 }   // with beacons
 };
 
 // Worst case for one round, and the ETH to send once the sender's credit is used
@@ -862,7 +862,7 @@ contract RobustIntegration {
     {
         try aggregator.requestAIEvaluationWithApproval{value: msg.value}(
             evidence, description, 500, MAX_FEE, 0, BASE_COST, 5, 128, false,
-            IReputationAggregator.Jury({K: 6, M: 5, N: 4, P: 3, timeout: 300})
+            IReputationAggregator.Jury({K: 6, M: 5, N: 4, P: 3, timeout: 900})
         ) returns (bytes32 requestId) {
             evaluations[requestId] = SafeEvaluation({
                 status: EvaluationStatus.Pending,
@@ -958,7 +958,7 @@ contract FeeManagedIntegration {
 
         return aggregator.requestAIEvaluationWithApproval{value: value}(
             evidence, description, 500, MAX_FEE, 0, BASE_COST, 5, 128, false,
-            IReputationAggregator.Jury({K: K, M: 5, N: 4, P: P, timeout: 300})
+            IReputationAggregator.Jury({K: K, M: 5, N: 4, P: P, timeout: 900})
         );
     }
 

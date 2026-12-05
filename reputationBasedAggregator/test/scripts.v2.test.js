@@ -107,7 +107,7 @@ describe("v2 diagnostic scripts", function () {
     // K=9, M=8, N=4, P=3: 8 commit, T+ passes, the commit phase is closed, slot 8 commits too late.
     // Promoted (all 8): #0 wrong salt, #1 v1 salt format, #2 21 scores, #3..#6 valid (the 4th finalizes),
     // #7 valid after finalization (late, classified).
-    const JURY = H.jury(9, 8, 4, 3, 300);
+    const JURY = H.jury(9, 8, 4, 3, 900);
     let round, prom;
 
     beforeEach(async () => {

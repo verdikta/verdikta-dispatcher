@@ -75,7 +75,7 @@ Beacons are paid the round's **ceiling** (or the floor, if higher), not their po
 
 #### Worked Example: Small
 
-A Small jury (K 6, M 5, N 4, P 3, timeout 300 s), a ceiling of 0.00015 ETH, no floor, no beacons, default settings. Assume every juror posts 0.00002 ETH, the fee every v1 arbiter on Base mainnet posted in November 2026.
+A Small jury (K 6, M 5, N 4, P 3, timeout 900 s), a ceiling of 0.00015 ETH, no floor, no beacons, default settings. Assume every juror posts 0.00002 ETH, the fee every v1 arbiter on Base mainnet posted in November 2026.
 
 ```
 eff         = min(0.00015, 0.0004) = 0.00015 ETH
@@ -96,7 +96,7 @@ If the requester draws its own round within 30 seconds, the draw reward (0.0003 
 
 #### Worked Example: Jumbo
 
-A Jumbo jury (K 50, M 38, N 27, P 17, timeout 600 s) with beacons, the default ceiling of 0.0004 ETH, and a floor of 0.00011 ETH (about $0.25 at $2,287 per ETH, the bounty program's floor for the larger classes). Assume every juror posts 0.00002 ETH, below the floor.
+A Jumbo jury (K 50, M 38, N 27, P 17, timeout 900 s) with beacons, the default ceiling of 0.0004 ETH, and a floor of 0.00011 ETH (about $0.25 at $2,287 per ETH, the bounty program's floor for the larger classes). Assume every juror posts 0.00002 ETH, below the floor.
 
 ```
 eff         = min(0.0004, 0.0004)  = 0.0004 ETH

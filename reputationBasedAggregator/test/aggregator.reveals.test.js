@@ -15,7 +15,7 @@ const { RoundDriver } = require("./round");
 describe("ReputationAggregator: what is kept of a reveal (review 2026-11-28, blocker 4)", function () {
   this.timeout(1_200_000);
   let core, agg, arbs, requester;
-  const jury = (N, P = Math.max(2, Math.floor(N * 0.63))) => ({ K: N, M: N, N, P, timeout: 600 });
+  const jury = (N, P = Math.max(2, Math.floor(N * 0.63))) => ({ K: N, M: N, N, P, timeout: 900 });
   const spread = (len) => (s) => Array.from({ length: len }, (_, j) => BigInt(100_000 + ((s * 7919 + j * 104_729) % 800_000)));
 
   before(async () => {
@@ -58,7 +58,7 @@ describe("ReputationAggregator: what is kept of a reveal (review 2026-11-28, blo
 
   it("values are clamped to 1e12: reveals of 1e34 cannot carry the mean beyond it", async () => {
     // Small's counts (N 4, P 3): two reveals are in every cluster of three
-    const drv = new RoundDriver(core, arbs, requester, { jury: { K: 4, M: 4, N: 4, P: 3, timeout: 600 } });
+    const drv = new RoundDriver(core, arbs, requester, { jury: { K: 4, M: 4, N: 4, P: 3, timeout: 900 } });
     const r = await drv.fullRound({ vectors: (s) => (s < 2 ? [10n ** 34n, 0n] : [200_000n, 800_000n]), settle: false });
     const [result] = await agg.getResult(r.aggId);
     expect(result[0] <= 10n ** 12n).to.equal(true);

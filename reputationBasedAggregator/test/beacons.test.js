@@ -72,7 +72,7 @@ describe("JuryBeacons (item 9's beacon flag)", function () {
     // start a beacon stage, on a contract that has none)
     await agg.connect(requester).drawJury(aggId, { gasLimit: 16_000_000 });
     expect((await agg.getRoundInfo(aggId))[0]).to.equal(PH.COMMIT);
-    await time.increase(301);
+    await time.increase(901);
     await agg.settle(aggId);
     expect((await agg.getRoundInfo(aggId))[0]).to.equal(8n);                 // failed for lack of commits: it ends
   });
@@ -584,7 +584,7 @@ describe("JuryBeacons (item 9's beacon flag)", function () {
   it("a full round with beacons settles and keeps the ETH solvency invariant", async () => {
     await drv.fullRound();
     const r = await drv.fullRound({ settle: false });
-    await time.increase(301);
+    await time.increase(901);
     const x = await drv.requestOnly();                                        // settles r through the queue
     expect(await phase(r)).to.equal(PH.SETTLED);
     await drv.beaconStage(x, { answering: 1 });

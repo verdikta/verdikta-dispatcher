@@ -127,7 +127,7 @@ contract MyDApp {
             5,              // max fee scaling factor
             128,            // arbiter class
             false,          // no beacons
-            IReputationAggregator.Jury({K: 6, M: 5, N: 4, P: 3, timeout: 300})
+            IReputationAggregator.Jury({K: 6, M: 5, N: 4, P: 3, timeout: 900})
         );
         // The unspent prepayment is credited to this contract in the aggregator.
     }
@@ -146,7 +146,7 @@ contract MyDApp {
 const contract = new ethers.Contract(contractAddress, REPUTATION_AGGREGATOR_ABI, signer);
 
 // Size the prepayment for the jury: the worst case, less any credit you hold
-const jury = { K: 6, M: 5, N: 4, P: 3, timeout: 300 };
+const jury = { K: 6, M: 5, N: 4, P: 3, timeout: 900 };
 const maxFee = ethers.parseEther("0.00015");
 const required = await contract.maxTotalFee(maxFee, 0n, false, jury.K, jury.P);
 const credit = await contract.ethOwed(await signer.getAddress());

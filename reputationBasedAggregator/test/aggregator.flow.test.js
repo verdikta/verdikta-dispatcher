@@ -159,7 +159,7 @@ describe("ReputationAggregator flow (items 14, 9 and 11)", function () {
       await drv.promote(r);
       for (const s of drv.promotedSlots(r).slice(0, 4)) await drv.reveal(r, s);
       expect((await agg.getEvaluation(r.aggId))[2]).to.equal(true);
-      await time.increase(301);
+      await time.increase(901);
       await drv.requestOnly({ value: await H.quote(agg, H.MAX_FEE, 0, false) });    // settles r via the queue
       expect((await agg.getRoundInfo(r.aggId))[0]).to.equal(7n);              // PH_SETTLED
     });
@@ -177,7 +177,7 @@ describe("ReputationAggregator flow (items 14, 9 and 11)", function () {
       for (let s = 0; s < 6; s++) await drv.commit(r, s, V(600_000));
       const rc = await drv.promote(r);
       const t = BigInt((await ethers.provider.getBlock(rc.blockNumber)).timestamp);
-      expect((await agg.getRoundInfo(r.aggId)).deadline).to.equal(t + 7200n);   // the round's 300 s timeout is shorter
+      expect((await agg.getRoundInfo(r.aggId)).deadline).to.equal(t + 7200n);   // the round's 900 s timeout is shorter
     });
 
     it("rejects a scaling factor that would not fit its uint16 field", async () => {
@@ -187,12 +187,12 @@ describe("ReputationAggregator flow (items 14, 9 and 11)", function () {
     });
 
     it("a request settles due rounds until settlePerRequest x its own K slots are spent; the first due round always", async () => {
-      drv.jury = H.jury(12, 9, 8, 5, 300);                                    // 12 slots
+      drv.jury = H.jury(12, 9, 8, 5, 900);                                    // 12 slots
       const big = await drv.fullRound({ settle: false });
       drv.jury = H.JURY;                                                       // 6 slots
       const small = await drv.fullRound({ settle: false });
       const small2 = await drv.fullRound({ settle: false });
-      await time.increase(301);
+      await time.increase(901);
       const settled = (rc) => eventArgs(rc, "RoundSettled").map((a) => a.aggRequestId);
       // K = 3: a budget of 6 slots, below the big round at the head, which is settled anyway (overshoot), so
       // a big round cannot stall the queue behind it; the budget is then spent
@@ -200,9 +200,9 @@ describe("ReputationAggregator flow (items 14, 9 and 11)", function () {
       // K = 4: 8 slots, the first small round (6), then the second overshoots the 2 left
       expect(settled((await drv.requestOnly({ jury: H.jury(4, 4, 4, 3) })).reqRcpt)).to.deep.equal([small.aggId, small2.aggId]);
       // anyone may settle a round the queue is holding back
-      drv.jury = H.jury(12, 9, 8, 5, 300);
+      drv.jury = H.jury(12, 9, 8, 5, 900);
       const big2 = await drv.fullRound({ settle: false });
-      await time.increase(301);
+      await time.increase(901);
       await agg.connect(stranger).settle(big2.aggId);
       expect((await agg.getRoundInfo(big2.aggId))[0]).to.equal(7n);
     });
@@ -210,7 +210,7 @@ describe("ReputationAggregator flow (items 14, 9 and 11)", function () {
     it("undrawn rounds do not hold up the settlement queue", async () => {
       await drv.requestOnly();                                                // never drawn
       const r = await drv.fullRound({ settle: false });
-      await time.increase(301);
+      await time.increase(901);
       const r2 = await drv.requestOnly();
       expect(eventArgs(r2.reqRcpt, "RoundSettled").map((a) => a.aggRequestId)).to.deep.equal([r.aggId]);
     });
@@ -218,7 +218,7 @@ describe("ReputationAggregator flow (items 14, 9 and 11)", function () {
 
   describe("M+ / T+ promotion (item 14)", () => {
     beforeEach(async () => {
-      drv.jury = H.jury(8, 5, 4, 3, 300);                                          // Medium: M+ = 5 + ceil(3/2) = 7
+      drv.jury = H.jury(8, 5, 4, 3, 900);                                          // Medium: M+ = 5 + ceil(3/2) = 7
     });
 
     it("the M+-th commit closes the commit phase; promote() at C+2 draws M of the commits; later commits are ignored", async () => {
@@ -314,7 +314,7 @@ describe("ReputationAggregator flow (items 14, 9 and 11)", function () {
       const r = await drv.request();
       await drv.answerAll(r);
       await commitAll(r, [0, 1, 2, 3, 4, 5, 6]);
-      await time.increase(301);
+      await time.increase(901);
       const before = await agg.ethOwed(requester.address);
       const [, , , , received, base, bonus, reward0] = await agg.getRoundInfo(r.aggId);
       const left = received - base - bonus - reward0;
@@ -340,7 +340,7 @@ describe("ReputationAggregator flow (items 14, 9 and 11)", function () {
       const r = await drv.request();
       await drv.answerAll(r);
       await commitAll(r, [0, 1, 2, 3, 4, 5, 6]);                              // closes early
-      await time.increase(250);                                               // near the deadline
+      await time.increase(850);                                               // near the deadline
       const s0 = await agg.ethOwed(stranger.address);
       await drv.promote(r, { by: stranger });
       expect((await agg.ethOwed(stranger.address)) - s0).to.equal(H.MAX_FEE);
@@ -372,7 +372,7 @@ describe("ReputationAggregator flow (items 14, 9 and 11)", function () {
       expect(Number((await agg.getSlot(r.aggId, lateSlot)).qcode)).to.equal(H.Q.CLOSE);
 
       await expect(agg.settle(r.aggId)).to.be.revertedWithCustomError(agg, "NotDue");
-      await time.increase(301);
+      await time.increase(901);
       await drv.settle(r);
       for (const s of counted.concat([lateSlot])) {
         expect(await score(r.slots[s])).to.deep.equal(s === 3 ? [520, 300] : [520, 520]);
@@ -415,7 +415,7 @@ describe("ReputationAggregator flow (items 14, 9 and 11)", function () {
       await drv.promote(r);
       const prom = drv.promotedSlots(r);
       for (const s of prom.slice(0, 4)) await drv.reveal(r, s);
-      await time.increase(301);
+      await time.increase(901);
       await drv.settle(r);
       expect(await score(r.slots[prom[4]])).to.deep.equal([300, 500]);
     });
@@ -432,7 +432,7 @@ describe("ReputationAggregator flow (items 14, 9 and 11)", function () {
         const prom = drv.promotedSlots(r);
         for (const x of prom) await drv.reveal(r, x);
         expect((await agg.getRoundInfo(r.aggId))[0]).to.equal(6n);
-        await time.increase(301);
+        await time.increase(901);
         await drv.settle(r);
         return { r, prom };
       };
@@ -513,7 +513,7 @@ describe("ReputationAggregator flow (items 14, 9 and 11)", function () {
         await drv.closeCommits(r);
         await drv.promote(r);
         for (const x of drv.promotedSlots(r)) await drv.reveal(r, x);
-        await time.increase(301);
+        await time.increase(901);
         await drv.settle(r);
         expect(await score(r.slots[5])).to.deep.equal([450, 500]);
         // failed for lack of commits, half of K committed, one decline: no quorum, so -400 as before,
@@ -521,7 +521,7 @@ describe("ReputationAggregator flow (items 14, 9 and 11)", function () {
         const r2 = await start();
         await commitAll(r2, [0, 1, 2]);
         await drv.decline(r2, 3, 2, 7);
-        await time.increase(301);
+        await time.increase(901);
         await drv.settle(r2);
         expect((await score(r2.slots[3]))[0]).to.be.lessThan(200);
         expect((await score(r2.slots[4]))[0]).to.be.lessThan(200);
@@ -532,7 +532,7 @@ describe("ReputationAggregator flow (items 14, 9 and 11)", function () {
       const r = await drv.request();
       await drv.answerAll(r, [5]);
       await commitAll(r, [0, 1, 2]);
-      await time.increase(301);
+      await time.increase(901);
       await drv.answerAll(r);                                                 // slot 5 back after the deadline
       await drv.settle(r);
       expect(await score(r.slots[5])).to.deep.equal([500, 500]);
@@ -543,7 +543,7 @@ describe("ReputationAggregator flow (items 14, 9 and 11)", function () {
       const r = await drv.request();
       await drv.answerAll(r, [5]);                                           // slot 5's node is down
       await commitAll(r, [0, 1, 2]);
-      await time.increase(301);
+      await time.increase(901);
       const r2 = await drv.requestOnly({ kind: "request (escrow) + settle" });  // settles via the queue
       expect(eventArgs(r2.reqRcpt, "RoundSettled").length).to.equal(1);
       expect(await agg.isFailed(r.aggId)).to.equal(true);
@@ -562,7 +562,7 @@ describe("ReputationAggregator flow (items 14, 9 and 11)", function () {
     it("failed with no commit at all: nobody is charged (a request every arbiter refuses, or a shared outage)", async () => {
       const r = await drv.request();
       await drv.answerAll(r);
-      await time.increase(301);
+      await time.increase(901);
       await drv.settle(r);
       expect(await agg.isFailed(r.aggId)).to.equal(true);
       for (let s = 0; s < 6; s++) {
@@ -572,11 +572,11 @@ describe("ReputationAggregator flow (items 14, 9 and 11)", function () {
     });
 
     it("M commits but nobody closed the phase after T+: the round fails, nobody is charged, and the 5 committers share the prepay", async () => {
-      drv.jury = H.jury(8, 5, 4, 3, 300);
+      drv.jury = H.jury(8, 5, 4, 3, 900);
       const r = await drv.request();
       await drv.answerAll(r);
       await commitAll(r, [0, 1, 2, 3, 4]);                                    // M commits, before T+; nobody closes
-      await time.increase(301);
+      await time.increase(901);
       const [deployer] = await ethers.getSigners();
       const t0 = await agg.ethOwed(ethers.ZeroAddress);
       const q0 = await agg.ethOwed(requester.address);
@@ -595,12 +595,12 @@ describe("ReputationAggregator flow (items 14, 9 and 11)", function () {
     });
 
     it("a commit that closes the phase in the deadline's last second still leaves time to promote", async () => {
-      drv.jury = H.jury(8, 5, 4, 3, 300);
+      drv.jury = H.jury(8, 5, 4, 3, 900);
       const r = await drv.request();
       const t0 = (await ethers.provider.getBlock(r.rcpt.blockNumber)).timestamp;
       await drv.answerAll(r);
       await commitAll(r, [0, 1, 2, 3]);
-      await time.setNextBlockTimestamp(t0 + 300);                             // the deadline itself
+      await time.setNextBlockTimestamp(t0 + 900);                             // the deadline itself
       await drv.commit(r, 4, V(600_000));                                     // M-th commit after T+: closes
       expect(r.closing).to.equal(true);
       await drv.promote(r);                                                   // C+2 is past the old deadline
@@ -615,7 +615,7 @@ describe("ReputationAggregator flow (items 14, 9 and 11)", function () {
       await drv.promote(r);
       const prom = drv.promotedSlots(r);
       for (const s of prom.slice(0, 2)) await drv.reveal(r, s);
-      await time.increase(301);
+      await time.increase(901);
       await drv.settle(r);
       expect(await agg.isFailed(r.aggId)).to.equal(true);
       for (const s of prom.slice(0, 2)) expect(await score(r.slots[s])).to.deep.equal([520, 500]);
@@ -629,7 +629,7 @@ describe("ReputationAggregator flow (items 14, 9 and 11)", function () {
       const prom = drv.promotedSlots(r);
       await drv.answerAll(r, prom.slice(2));                                  // the silent ones never answer
       for (const s of prom.slice(0, 2)) await drv.reveal(r, s);
-      await time.increase(301);
+      await time.increase(901);
       for (const s of prom.slice(2)) expect(await keeper.isFrozen(r.slots[s].arb.key)).to.equal(true);
       await drv.settle(r);
       for (const s of prom.slice(2)) expect((await keeper.getArbiter(r.slots[s].arb.key)).offenses).to.equal(1n);
@@ -655,7 +655,7 @@ describe("ReputationAggregator flow (items 14, 9 and 11)", function () {
       await keeper.setTiming(24 * 3600, 90 * 24 * 3600, 3600, 7 * 24 * 3600); // and unfrozen
       const rs = [];
       for (let i = 0; i < 20; i++) rs.push(await drv.request());
-      await time.increase(301);
+      await time.increase(901);
       for (const r of rs) await agg.settle(r.aggId);                          // 20 holes at the head of the queue
       const h0 = await agg.settleHead();
       await drv.requestOnly();
@@ -746,7 +746,7 @@ describe("ReputationAggregator flow (items 14, 9 and 11)", function () {
 
     it("a settler cannot pick a gas limit that skips the keeper call", async () => {
       const r = await drv.fullRound({ settle: false });
-      await time.increase(301);
+      await time.increase(901);
       const snap = await takeSnapshot();
       const full = Number((await (await agg.settle(r.aggId, { gasLimit: 16_000_000 })).wait()).gasUsed);
       await snap.restore();
@@ -1009,14 +1009,14 @@ describe("ReputationAggregator flow (items 14, 9 and 11)", function () {
       ["Qm"], "", 500, H.MAX_FEE, 0, H.BASE_COST, 5, 1, false, j, { value: value ?? 10n ** 17n });
     const lib = () => core.aggLib;
 
-    it("refuses an unordered jury, P = 1 with N > 1, N above 40, and a timeout not above T+, below 300 s or above maxTimeout", async () => {
+    it("refuses an unordered jury, P = 1 with N > 1, N above 40, and a timeout not above T+, below 900 s or above maxTimeout", async () => {
       for (const j of [H.jury(6, 5, 4, 1), H.jury(4, 5, 4, 3), H.jury(6, 5, 6, 3), H.jury(6, 5, 4, 5), H.jury(0, 0, 0, 0),
-                       H.jury(6, 5, 4, 3, 155), H.jury(6, 5, 4, 3, 299), H.jury(6, 5, 4, 3, 3601), H.jury(50, 45, 41, 17, 600)]) {
+                       H.jury(6, 5, 4, 3, 155), H.jury(6, 5, 4, 3, 300), H.jury(6, 5, 4, 3, 899), H.jury(6, 5, 4, 3, 3601), H.jury(50, 45, 41, 17, 900)]) {
         await expect(ask(j)).to.be.revertedWithCustomError(lib(), "BadJury");
       }
-      await ask(H.jury(6, 5, 4, 3, 300));                                       // AggregatorLib.MIN_TIMEOUT
-      await ask(H.jury(1, 1, 1, 1, 300));                                       // one arbiter, one answer
-      await ask(H.jury(50, 45, 40, 17, 600));                                   // N = 40 is the most
+      await ask(H.jury(6, 5, 4, 3, 900));                                       // AggregatorLib.MIN_TIMEOUT
+      await ask(H.jury(1, 1, 1, 1, 900));                                       // one arbiter, one answer
+      await ask(H.jury(50, 45, 40, 17, 900));                                   // N = 40 is the most
     });
 
     it("refuses K above maxJury or above the keeper's shortlist, so a big jury never fills with repeats", async () => {
@@ -1031,13 +1031,13 @@ describe("ReputationAggregator flow (items 14, 9 and 11)", function () {
 
     it("each round keeps the jury it was requested with: getJury, its M+, its N-th reveal and its own deadline", async () => {
       const small = await drv.request();
-      drv.jury = H.jury(8, 5, 4, 3, 400);
+      drv.jury = H.jury(8, 5, 4, 3, 1000);
       const medium = await drv.request();
-      expect(await agg.getJury(small.aggId)).to.deep.equal([6n, 5n, 4n, 3n, 300n]);
-      expect(await agg.getJury(medium.aggId)).to.deep.equal([8n, 5n, 4n, 3n, 400n]);
+      expect(await agg.getJury(small.aggId)).to.deep.equal([6n, 5n, 4n, 3n, 900n]);
+      expect(await agg.getJury(medium.aggId)).to.deep.equal([8n, 5n, 4n, 3n, 1000n]);
       expect(Object.keys(medium.slots)).to.have.length(8);
       const t = BigInt((await ethers.provider.getBlock(medium.rcpt.blockNumber)).timestamp);
-      expect((await agg.getRoundInfo(medium.aggId)).deadline).to.equal(t + 400n);
+      expect((await agg.getRoundInfo(medium.aggId)).deadline).to.equal(t + 1000n);
       expect(await agg.getJury(ethers.zeroPadValue("0x99", 32))).to.deep.equal([0n, 0n, 0n, 0n, 0n]);
     });
 
@@ -1048,9 +1048,9 @@ describe("ReputationAggregator flow (items 14, 9 and 11)", function () {
     });
 
     it("a round keeps the T+ of its request: raising T+ before the draw cannot push the window past the deadline", async () => {
-      const r = await drv.requestOnly();                                        // timeout 300, checked against T+ 155
+      const r = await drv.requestOnly();                                        // timeout 900, checked against T+ 155
       expect((await agg.getRoundInfo(r.aggId)).windowEnd).to.equal(0n, "no window before the draw");
-      await agg.setLimits(50, 3600, 400);                                       // T+ above this round's timeout
+      await agg.setLimits(50, 3600, 1000);                                      // T+ above this round's timeout
       await drv.draw(r);
       const info = await agg.getRoundInfo(r.aggId);
       const t = BigInt((await ethers.provider.getBlock("latest")).timestamp);
@@ -1063,25 +1063,25 @@ describe("ReputationAggregator flow (items 14, 9 and 11)", function () {
       expect((await agg.getRoundInfo(r.aggId)).phase).to.equal(4n);
     });
 
-    it("the shortest timeout is 300 s: M = K with a timeout just above T+ cannot be asked for (review 2026-12-01)", async () => {
+    it("the shortest timeout is 900 s: M = K with a timeout just above T+, or below a code review's 780 s, cannot be asked for (reviews 2026-12-01, 2026-12-04)", async () => {
       // With timeout T+ + 1 and M = K, one seat's ordinary latency failed the round, charged every seat that
       // had not committed -400 and refunded the requester all but the base fees.
-      for (const t of [156, 200, 299]) await expect(ask(H.jury(5, 5, 4, 3, t))).to.be.revertedWithCustomError(lib(), "BadJury");
-      await ask(H.jury(5, 5, 4, 3, 300));
+      for (const t of [156, 300, 780, 899]) await expect(ask(H.jury(5, 5, 4, 3, t))).to.be.revertedWithCustomError(lib(), "BadJury");
+      await ask(H.jury(5, 5, 4, 3, 900));
       await agg.setLimits(50, 3600, 60);                                        // a lower T+ does not lower the floor
-      await expect(ask(H.jury(5, 5, 4, 3, 299))).to.be.revertedWithCustomError(lib(), "BadJury");
-      await agg.setLimits(50, 3600, 400);                                       // a T+ above it still has to be exceeded
-      await expect(ask(H.jury(5, 5, 4, 3, 400))).to.be.revertedWithCustomError(lib(), "BadJury");
-      await ask(H.jury(5, 5, 4, 3, 401));
+      await expect(ask(H.jury(5, 5, 4, 3, 899))).to.be.revertedWithCustomError(lib(), "BadJury");
+      await agg.setLimits(50, 3600, 1000);                                      // a T+ above it still has to be exceeded
+      await expect(ask(H.jury(5, 5, 4, 3, 1000))).to.be.revertedWithCustomError(lib(), "BadJury");
+      await ask(H.jury(5, 5, 4, 3, 1001));
     });
 
-    it("setLimits: a jury of at least 1, T+ above 0 and below the longest timeout, which is at least 300 s", async () => {
+    it("setLimits: a jury of at least 1, T+ above 0 and below the longest timeout, which is at least 900 s", async () => {
       await expect(agg.setLimits(0, 3600, 155)).to.be.revertedWithCustomError(agg, "InvalidConfig");
       await expect(agg.setLimits(50, 155, 155)).to.be.revertedWithCustomError(agg, "InvalidConfig");
       await expect(agg.setLimits(50, 3600, 0)).to.be.revertedWithCustomError(agg, "InvalidConfig");
       await expect(agg.connect(requester).setLimits(50, 3600, 155)).to.be.revertedWithCustomError(agg, "OwnableUnauthorizedAccount");
-      await expect(agg.setLimits(50, 299, 155)).to.be.revertedWithCustomError(agg, "InvalidConfig");   // below MIN_TIMEOUT
-      await agg.setLimits(50, 300, 155);
+      await expect(agg.setLimits(50, 899, 155)).to.be.revertedWithCustomError(agg, "InvalidConfig");   // below MIN_TIMEOUT
+      await agg.setLimits(50, 900, 155);
       await agg.setLimits(50, 3600, 120);
       expect([await agg.maxJury(), await agg.maxTimeout(), await agg.tPlus()]).to.deep.equal([50n, 3600n, 120n]);
     });
@@ -1376,19 +1376,19 @@ describe("ReputationAggregator flow (items 14, 9 and 11)", function () {
       const t = await blockTime(rc);
       i = await info(r);
       expect(i.phase).to.equal(3n);
-      expect(i.deadline).to.equal(t + 300n);                                  // H.JURY's timeout
+      expect(i.deadline).to.equal(t + 900n);                                  // H.JURY's timeout
       expect(i.windowEnd).to.equal(t + (await agg.tPlus()));
     });
 
     it("commits counts the commits received, and promote() extends the deadline to at least now + revealWindow", async () => {
-      drv.jury = H.jury(6, 5, 4, 3, 300);
+      drv.jury = H.jury(6, 5, 4, 3, 900);
       const r = await drv.request();
       await drv.answerAll(r);
       await commitAll(r, [0, 1]);
       expect((await info(r)).commits).to.equal(2n);
       await commitAll(r, [2, 3, 4, 5]);                                       // the M+-th closes
       expect((await info(r)).phase).to.equal(4n);
-      await time.increase(200);
+      await time.increase(850);
       const rc = await drv.promote(r);
       const i = await info(r);
       expect(i.phase).to.equal(5n);

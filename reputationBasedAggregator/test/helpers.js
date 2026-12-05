@@ -14,8 +14,8 @@ const HISTORY = "0x0000F90827F1C53a10cb7A02335B175320002935";   // EIP-2935
 /** a likelihood pair on the arbiters' 0..1,000,000 scale */
 const vec = (accept) => [BigInt(accept), 1_000_000n - BigInt(accept)];
 /** A request's jury (item 15): K drawn, M promoted, N counted, P clustered, timeout from the draw. */
-const jury = (K, M, N, P, timeout = 300) => ({ K, M, N, P, timeout });
-const JURY = jury(6, 5, 4, 3, 300);   // Small, the deploy default
+const jury = (K, M, N, P, timeout = 900) => ({ K, M, N, P, timeout });
+const JURY = jury(6, 5, 4, 3, 900);   // Small, the deploy default
 /** maxTotalFee for `j` (default JURY) */
 const quote = (agg, maxFee, minFee, beacons, j = JURY) => agg.maxTotalFee(maxFee, minFee, beacons, j.K, j.P);
 

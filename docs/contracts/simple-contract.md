@@ -490,7 +490,7 @@ The SimpleContract uses a straightforward fee structure:
 | **Oracle Selection** | Fixed | Dynamic (reputation-based) | Jury of K drawn per request, reputation- and fee-weighted |
 | **Payment** | LINK | LINK | ETH |
 | **Cost** | 2× fee | 2× fee | Prepay `max(eff, minFee) × (K + 3P [+ 2 beacons]) + 3 × eff`, partly refunded (`maxTotalFee`) |
-| **Response Time** | ~30-60 seconds | ~30-60 seconds | Set by the jury's timeout, counted from the draw (presets: 300 s, 600 s for Jumbo) |
+| **Response Time** | ~30-60 seconds | ~30-60 seconds | Set by the jury's timeout, counted from the draw (presets: 900 s) |
 | **Security** | Basic | Reputation-based | Multi-arbiter commit-reveal consensus with an unpredictable jury |
 | **Use Cases** | Testing, simple apps | Quick disputes | Any size, from a 1-arbiter jury to Jumbo |
 

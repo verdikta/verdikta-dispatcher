@@ -327,11 +327,14 @@ library AggregatorLib {
     /// @dev The longest round timeout any request may have, whatever the owner's maxTimeout: the keeper's
     ///      unbonding period (at least 2 days) assumes a round settles within a day of its draw.
     uint40 internal constant MAX_TIMEOUT = 1 days;
-    /// @dev The shortest round timeout any request may have (300 s), whatever T+ is. With a timeout barely
+    /// @dev The shortest round timeout any request may have (900 s), whatever T+ is. With a timeout barely
     ///      above T+ (the mean + 2 SD of honest commit latency, 155 s) and M = K, a requester could make a
     ///      round fail on one honest seat's ordinary latency, charge the seats that had not yet committed
-    ///      -400 each, and be refunded all but the base fees (review 2026-12-01).
-    uint40 internal constant MIN_TIMEOUT = 300;
+    ///      -400 each, and be refunded all but the base fees (review 2026-12-01). It is 900 s, not 300 s,
+    ///      because an honest evaluation in the code-review classes may take 780 s (review 2026-12-04).
+    ///      A round still moves on as soon as its commits are in: the timeout is only how long it waits
+    ///      for seats that are slow or silent.
+    uint40 internal constant MIN_TIMEOUT = 900;
 
     function checkJury(uint8 K, uint8 M, uint8 N, uint8 P, uint40 timeout, uint40 tPlus, uint8 maxJury, uint40 maxTimeout,
         uint256 shortlist) public pure

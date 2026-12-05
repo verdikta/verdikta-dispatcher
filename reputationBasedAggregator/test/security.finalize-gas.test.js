@@ -10,7 +10,7 @@ const { RoundDriver } = require("./round");
 
 describe("security review (agg): finalizing-reveal gas", function () {
   this.timeout(600_000);
-  const LARGE = H.jury(21, 16, 13, 10, 300);
+  const LARGE = H.jury(21, 16, 13, 10, 900);
 
   async function measure(colluders) {
     const core = await H.deployCore();

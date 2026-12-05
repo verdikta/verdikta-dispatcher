@@ -58,9 +58,9 @@ contract VerdiktaClient {
         cids.push(cid);
     }
 
-    // Small: 6 drawn, 5 promoted, 4 counted, a cluster of 3, 300 s from the draw
+    // Small: 6 drawn, 5 promoted, 4 counted, a cluster of 3, 900 s from the draw
     function jury() public pure returns (IReputationAggregator.Jury memory) {
-        return IReputationAggregator.Jury({K: 6, M: 5, N: 4, P: 3, timeout: 300});
+        return IReputationAggregator.Jury({K: 6, M: 5, N: 4, P: 3, timeout: 900});
     }
 
     // Worst-case ETH to send with request()
@@ -143,7 +143,7 @@ Every request carries its own jury, `Jury {K, M, N, P, timeout}`:
 | `P` | cluster size; the cluster's mean is the result and its members earn the bonus | 3 |
 | `timeout` | seconds from the draw to the round's deadline | 300 |
 
-The aggregator checks it on every request and reverts with `BadJury()` unless `K ≥ M ≥ N ≥ P ≥ 1`, `2M > K`, `N ≤ 40`, `P ≥ 2` unless `N = 1`, `K ≤ maxJury()` and `K ≤` the keeper's `shortlistSize()`, and `tPlus() < timeout ≤ maxTimeout()` with the timeout at least 300 s (so 300 s to 3,600 s by default), with the timeout at most one day (86,400 s) whatever `maxTimeout()` says. The bounty program's presets (Small 6/5/4/3/300 s, Medium 8/5/4/3/300 s, Large 21/16/13/10/300 s, Jumbo 50/38/27/17/600 s with beacons) are sized against collusion in [TODO.md item 15](https://github.com/verdikta/verdikta-dispatcher/blob/beacon/reputationBasedAggregator/TODO.md); a larger jury costs more and is harder to steer. See [Security Model](../advanced/security.md#collusion-and-jury-size).
+The aggregator checks it on every request and reverts with `BadJury()` unless `K ≥ M ≥ N ≥ P ≥ 1`, `2M > K`, `N ≤ 40`, `P ≥ 2` unless `N = 1`, `K ≤ maxJury()` and `K ≤` the keeper's `shortlistSize()`, and `tPlus() < timeout ≤ maxTimeout()` with the timeout at least 900 s (so 900 s to 3,600 s by default), with the timeout at most one day (86,400 s) whatever `maxTimeout()` says. The bounty program's presets (Small 6/5/4/3/900 s, Medium 8/5/4/3/900 s, Large 21/16/13/10/900 s, Jumbo 50/38/27/17/900 s with beacons) are sized against collusion in [TODO.md item 15](https://github.com/verdikta/verdikta-dispatcher/blob/beacon/reputationBasedAggregator/TODO.md); a larger jury costs more and is harder to steer. See [Security Model](../advanced/security.md#collusion-and-jury-size).
 
 If fewer than K arbiters are eligible, the draw does not fail: it repeats the eligible ones (slot k holds pick k mod m). A repeated arbiter is paid and scored once per slot and can decide a thin round alone, so check the pool before relying on a round: the keeper's `eligibleCount(class, maxFee)` counts the arbiters eligible now.
 
@@ -407,7 +407,7 @@ contract UserFundedClient {
     }
 
     function submit(string[] calldata cids) external payable returns (bytes32 id) {
-        IReputationAggregator.Jury memory jury = IReputationAggregator.Jury({K: 6, M: 5, N: 4, P: 3, timeout: 300});
+        IReputationAggregator.Jury memory jury = IReputationAggregator.Jury({K: 6, M: 5, N: 4, P: 3, timeout: 900});
         require(msg.value == agg.maxTotalFee(15e13, 0, false, jury.K, jury.P), "send exactly maxTotalFee");
         RequestWallet w = new RequestWallet(agg, msg.sender);
         w.request{value: msg.value}(cids, jury);

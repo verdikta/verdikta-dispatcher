@@ -7,7 +7,7 @@ const { RoundDriver } = require("./round");
 
 const POOL = ethers.ZeroAddress;
 const PRIVATE_CLASS = 99;
-const ONE = { K: 1, M: 1, N: 1, P: 1, timeout: 300 };
+const ONE = { K: 1, M: 1, N: 1, P: 1, timeout: 900 };
 
 describe("security review (agg)", function () {
   let core, agg, keeper, arbs, drv, requester, attacker, stranger;

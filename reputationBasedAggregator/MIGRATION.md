@@ -163,7 +163,7 @@ Behaviour BountyEscrow must allow for:
   timeout are the bounty's (its class preset), passed with every request; one aggregator serves every
   class. The request reverts (`BadJury`, from AggregatorLib) unless K >= M >= N >= P >= 1, 2M > K, N <= 40,
   P >= 2 unless N = 1, K <= `maxJury()` and the keeper's `shortlistSize()`, and T+ < timeout <=
-  `maxTimeout()` with the timeout at least 300 s and <= 1 day (`AggregatorLib.MAX_TIMEOUT`, whatever `maxTimeout()` says).
+  `maxTimeout()` with the timeout at least 900 s and <= 1 day (`AggregatorLib.MAX_TIMEOUT`, whatever `maxTimeout()` says).
 - **A thin pool repeats arbiters.** With fewer than K eligible, the jury fills with repeats (slot k
   holds pick k mod m); the draw fails (refunded) only when none is eligible. Repeats can also happen
   in a deep pool, if `shortlistSize` is lowered after the request or the walk's `maxScan` entries hold

@@ -56,7 +56,7 @@ The constructor sets these values, and [`deploy/03_config.js`](https://github.co
 |---------|---------|--------------|-------------|
 | Largest K a request may ask for | 50 | `maxJury()` | `setLimits` |
 | Longest round timeout a request may ask for (a timeout above 1 day is refused even if this allows it) | 3,600 s | `maxTimeout()` | `setLimits` |
-| T+, the commit window after the draw; every timeout must exceed it and be at least 300 s, and a round keeps the T+ of its request | 155 s | `tPlus()` | `setLimits` |
+| T+, the commit window after the draw; every timeout must exceed it and be at least 900 s, and a round keeps the T+ of its request | 155 s | `tPlus()` | `setLimits` |
 | Bonus multiplier B (bonus = B × the juror's fee) | 3 | `bonusMultiplier()` | `setParams` |
 | Highest per-arbiter fee a request can offer (the fee ceiling) | 0.0004 ETH | `maxOracleFee()` | `setParams` |
 | Spread floor for the quality classes, on the 0..1,000,000 score scale | 30,000 | `spreadFloor()` | `setParams` |
@@ -77,10 +77,10 @@ K, M, N, P and the timeout are not protocol constants. The class presets that Ve
 
 | Preset | K | M | N | P | Timeout | Beacons |
 |--------|---|---|---|---|---------|---------|
-| Small | 6 | 5 | 4 | 3 | 300 s | no |
-| Medium | 8 | 5 | 4 | 3 | 300 s | no |
-| Large | 21 | 16 | 13 | 10 | 300 s | no |
-| Jumbo | 50 | 38 | 27 | 17 | 600 s | yes |
+| Small | 6 | 5 | 4 | 3 | 900 s | no |
+| Medium | 8 | 5 | 4 | 3 | 900 s | no |
+| Large | 21 | 16 | 13 | 10 | 900 s | no |
+| Jumbo | 50 | 38 | 27 | 17 | 900 s | yes |
 
 They are application settings, and any jury that passes the check below is accepted.
 
@@ -466,7 +466,7 @@ contract EvaluationClient {
     uint256 public constant BASE_COST = 8e9;     // below MAX_FEE
     uint64  public constant CLASS     = 128;
 
-    // The Small preset: 6 drawn, 5 promoted, 4 counted, 3 clustered, 300 s from the draw
+    // The Small preset: 6 drawn, 5 promoted, 4 counted, 3 clustered, 900 s from the draw
     uint8  public constant K = 6;
     uint8  public constant M = 5;
     uint8  public constant N = 4;
@@ -575,7 +575,7 @@ const REPUTATION_AGGREGATOR_ABI = [
     'event EvaluationFailed(bytes32 indexed aggRequestId, uint8 phase)'
 ];
 
-const SMALL = { K: 6, M: 5, N: 4, P: 3, timeout: 300 };
+const SMALL = { K: 6, M: 5, N: 4, P: 3, timeout: 900 };
 const PHASE = ['none', 'draw', 'beacons', 'commit', 'closing', 'reveal', 'final', 'settled', 'failed', 'cancelled'];
 
 class VerdiktaDispatcher {

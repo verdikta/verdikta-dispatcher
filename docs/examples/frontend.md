@@ -223,7 +223,7 @@ A v2 round takes several transactions: the request (which only escrows), the dra
 There is nothing to approve. The request must carry `maxTotalFee(maxFee, minFee, withBeacons, K, P)` in ETH for the jury it asks for, less any credit the user already holds in the aggregator, which the contract uses first:
 
 ```javascript
-const SMALL = { K: 6, M: 5, N: 4, P: 3, timeout: 300 };   // the bounty program's Small preset
+const SMALL = { K: 6, M: 5, N: 4, P: 3, timeout: 900 };   // the bounty program's Small preset
 
 async function prepaymentForRequest(signer, aggregatorAddress, { maxFee, minFee = 0n, withBeacons = false, jury = SMALL }) {
   const aggregator = new ethers.Contract(aggregatorAddress, AGGREGATOR_ABI, signer);

@@ -4,8 +4,8 @@
 // jury (K/M/N/P and the round timeout), so this sets only the bounds a request may ask
 // for, and the shared parameters. The class presets live with the consumers
 // (BountyEscrow's site and API: example-bounty-program/shared/classPresets.js):
-//   Small / Bondless Small 6/5/4/3, 300 s; Medium 8/5/4/3, 300 s;
-//   Large 21/16/13/10, 300 s; Jumbo 50/38/27/17, 600 s (with beacons).
+//   Small / Bondless Small 6/5/4/3, 900 s; Medium 8/5/4/3, 900 s;
+//   Large 21/16/13/10, 900 s; Jumbo 50/38/27/17, 900 s (with beacons).
 // Jumbo requests set the beacon flag per request, so the beacon contract keeps its
 // defaults: 4 polled, first 2 used, 120 s.
 //

@@ -20,7 +20,7 @@ const value = required > credit ? required - credit : 0n;
 ```
 
 #### `BadJury()`
-- **Cause**: The jury breaks a rule: `K ≥ M ≥ N ≥ P ≥ 1`, `N ≤ 40`, `P ≥ 2` unless `N = 1`, `K ≤ maxJury()` (50), `K ≤` the keeper's `shortlistSize()` (60), `tPlus() < timeout ≤ maxTimeout()` with the timeout at least 300 s (T+ 155 s, `maxTimeout()` 3,600 s), and timeout ≤ 1 day (86,400 s) whatever `maxTimeout()` says
+- **Cause**: The jury breaks a rule: `K ≥ M ≥ N ≥ P ≥ 1`, `N ≤ 40`, `P ≥ 2` unless `N = 1`, `K ≤ maxJury()` (50), `K ≤` the keeper's `shortlistSize()` (60), `tPlus() < timeout ≤ maxTimeout()` with the timeout at least 900 s (T+ 155 s, `maxTimeout()` 3,600 s), and timeout ≤ 1 day (86,400 s) whatever `maxTimeout()` says
 - **Solution**: Fix the jury. The error is declared in `AggregatorLib`; add `error BadJury()` to your ABI to see its name
 
 #### `BadInput()`

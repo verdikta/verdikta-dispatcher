@@ -36,7 +36,7 @@ describe("ReputationAggregator: the no-commit penalty (review #7)", function () 
     const r = round || await drv.request();
     await drv.answerAll(r);
     for (const s of committers) await drv.commit(r, s, V(600_000));
-    await time.increase(301);
+    await time.increase(901);
     await drv.settle(r);
     expect(await agg.isFailed(r.aggId)).to.equal(true);
     return r;
@@ -82,7 +82,7 @@ describe("ReputationAggregator: the no-commit penalty (review #7)", function () 
 
   // Review 2026-11-28: the rule counts against the seats drawn, and a jury must promote more than half of them.
   describe("a requester cannot shape a jury that charges it for a few commits", () => {
-    const J = (K, M, N = 2, P = 2) => ({ K, M, N, P, timeout: 300 });
+    const J = (K, M, N = 2, P = 2) => ({ K, M, N, P, timeout: 900 });
     let twelve, d12;
 
     beforeEach(async () => {
@@ -110,7 +110,7 @@ describe("ReputationAggregator: the no-commit penalty (review #7)", function () 
         const r = await d12.request();
         await d12.answerAll(r);
         for (let s = 0; s < n; s++) await d12.commit(r, s, V(600_000));
-        await time.increase(301);
+        await time.increase(901);
         await d12.settle(r);
         expect(await agg.isFailed(r.aggId)).to.equal(true);
         return r;

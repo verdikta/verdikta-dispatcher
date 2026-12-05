@@ -15,13 +15,13 @@ const usd = (gas, gwei) => gas * gwei * 1e-9 * ETH_USD;
 
 // item 15's classes; T+ = 155 s, item 14's measured value. Jumbo runs with and without item 9's beacons
 const CLASSES = [
-  { name: "Small (6/5/4/3)", K: 6, M: 5, N: 4, P: 3, timeout: 300, tPlus: 155 },
-  { name: "Medium (8/5/4/3)", K: 8, M: 5, N: 4, P: 3, timeout: 300, tPlus: 155 },
-  { name: "Large (21/16/13/10)", K: 21, M: 16, N: 13, P: 10, timeout: 300, tPlus: 155 },
-  { name: "Jumbo (50/38/27/17), no beacons", K: 50, M: 38, N: 27, P: 17, timeout: 600, tPlus: 155 },
-  { name: "Jumbo (50/38/27/17), beacons (4 polled, first 2 used)", K: 50, M: 38, N: 27, P: 17, timeout: 600, tPlus: 155, beacons: true },
-  { name: "Jumbo (50/38/27/17), beacons, one-number answers", K: 50, M: 38, N: 27, P: 17, timeout: 600, tPlus: 155, beacons: true, scalar: true },
-  { name: "Jumbo (50/38/27/17), 20-outcome answers (the most a reveal may hold)", K: 50, M: 38, N: 27, P: 17, timeout: 600, tPlus: 155, outcomes: 20 },
+  { name: "Small (6/5/4/3)", K: 6, M: 5, N: 4, P: 3, timeout: 900, tPlus: 155 },
+  { name: "Medium (8/5/4/3)", K: 8, M: 5, N: 4, P: 3, timeout: 900, tPlus: 155 },
+  { name: "Large (21/16/13/10)", K: 21, M: 16, N: 13, P: 10, timeout: 900, tPlus: 155 },
+  { name: "Jumbo (50/38/27/17), no beacons", K: 50, M: 38, N: 27, P: 17, timeout: 900, tPlus: 155 },
+  { name: "Jumbo (50/38/27/17), beacons (4 polled, first 2 used)", K: 50, M: 38, N: 27, P: 17, timeout: 900, tPlus: 155, beacons: true },
+  { name: "Jumbo (50/38/27/17), beacons, one-number answers", K: 50, M: 38, N: 27, P: 17, timeout: 900, tPlus: 155, beacons: true, scalar: true },
+  { name: "Jumbo (50/38/27/17), 20-outcome answers (the most a reveal may hold)", K: 50, M: 38, N: 27, P: 17, timeout: 900, tPlus: 155, outcomes: 20 },
 ];
 const mPlus = (c) => c.M + Math.ceil((c.K - c.M) / 2);
 const vecs = (sl) => H.vec(600_000 + (sl % 5) * 10_000);
@@ -85,7 +85,7 @@ describe("gas and cost (300-arbiter pool)", function () {
           await core.agg.spreadFloor(), await core.agg.maxOracleFee());
       }
       await core.agg.setLimits(50, 3600, 155);
-      const drv = new RoundDriver(core, arbs, requester, { beacons, jury: H.jury(50, 38, 27, 17, 600) });
+      const drv = new RoundDriver(core, arbs, requester, { beacons, jury: H.jury(50, 38, 27, 17, 900) });
       const r = await drv.requestOnly();
       if (beacons) await drv.beaconStage(r); else await mine(1);
       const base = await takeSnapshot();
