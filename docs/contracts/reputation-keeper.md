@@ -256,6 +256,22 @@ function applyOutcomes(bytes32[] calldata keys, uint8[] calldata codes, uint256 
 
 ### Information Queries
 
+Most queries below are served by the keeper's read-only extension, `ReputationKeeperLens`. Call them at
+the **keeper's address**, as before: the keeper forwards any function it does not implement to the lens,
+inside a read-only call, so the lens reads the keeper's storage and can never change it. The lens's
+address is `keeper.lens()`, fixed at deployment with no setter.
+
+- **ABI:** the compiled `ReputationKeeper` ABI alone lacks the lens's functions. Use the merged ABI:
+  `scripts/lib/keeperAbi.js` builds it, and the hardhat-deploy record of the keeper carries it.
+- **Still in the keeper itself**, because other contracts call them: `keyOf`, `revealAfter`, `oracleJob`,
+  `scansAllAt`, `poolPayeeAt`, `isContractApproved`, and the getters of the owner's settings.
+- **Cost:** a contract calling a lens function pays about 4,900 gas more than for a keeper function (two
+  extra calls). Off-chain reads cost nothing.
+- **Constants:** the lens also serves the keeper's fixed values as getters: the outcome codes (`T_...`,
+  `Q_...`, `C_COMMITTED`), the role numbers (`ROLE_GATE`, `ROLE_SELECT`, `ROLE_SCORE`), `MIN_UNBONDING`,
+  `MAX_DRAW_AGE`, `MIN_EVICT_AFTER` and `DEAD`.
+- **Why:** contract size (EIP-170). The lens's code is code the keeper does not carry.
+
 ```solidity
 struct ArbiterView {
     address oracle;

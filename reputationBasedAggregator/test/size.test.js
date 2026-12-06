@@ -5,7 +5,7 @@ const { artifacts } = require("hardhat");
 
 const RUNTIME_LIMIT = 24576;
 const INITCODE_LIMIT = 49152;
-const CONTRACTS = ["ReputationAggregator", "ReputationKeeper", "JuryBeacons", "ScoringLib", "AggregatorLib"];
+const CONTRACTS = ["ReputationAggregator", "ReputationKeeper", "ReputationKeeperLens", "JuryBeacons", "ScoringLib", "AggregatorLib"];
 
 describe("contract size limits", function () {
   for (const name of CONTRACTS) {

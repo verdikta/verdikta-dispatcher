@@ -147,7 +147,7 @@ async function diagnoseTimeout(agg, aggId) {
   try {
     const keeperAddr = await agg.reputationKeeper?.();
     if (keeperAddr) {
-      const keeperAbi  = (await hre.artifacts.readArtifact("ReputationKeeper")).abi;
+      const keeperAbi  = require("./lib/keeperAbi").keeperAbi(hre)   // with the lens's views;
       const keeper     = new ethers.Contract(keeperAddr, keeperAbi, signer);
       const approved   = await keeper.isContractApproved(AGGREGATOR);
       console.log("Keeper approves aggregator:", approved);

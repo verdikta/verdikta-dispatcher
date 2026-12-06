@@ -3,6 +3,8 @@ pragma solidity ^0.8.23;
 
 import "@openzeppelin/contracts/access/Ownable.sol";
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import "./KeeperState.sol";
+import "./ReputationKeeperLens.sol";
 
 interface IOracleOwner { function owner() external view returns (address); }
 interface IAuthorizedSenders { function isAuthorizedSender(address sender) external view returns (bool); }
@@ -64,127 +66,27 @@ interface IBurnableToken { function burn(uint256 amount) external; }
  *      the stake changes), so a top-up after B cannot re-roll the draw; a new stakeRequirement applies
  *      to an arbiter at its next stake change.
  */
-contract ReputationKeeper is Ownable {
-    // ------------------------------------------------------------------ types
-    uint8 private constant F_REGISTERED = 1;
-    uint8 private constant F_PAUSED = 2;
-    uint8 private constant F_BANNED = 4;
-    uint8 private constant F_EXITING = 8;
-    uint8 private constant F_CALL_PENDING = 16;   // a health call is outstanding
-    uint8 private constant F_UNDERSTAKED = 32;    // stake below the requirement (checkpointed, item 9)
-    uint8 private constant F_RESYNC = 64;         // chain re-synced: frozen until a call sent after it is answered
-
-    uint8 public constant T_NONE = 0;
-    uint8 public constant T_DELIVERED = 1;      // promoted and the reveal arrived (even late)
-    uint8 public constant T_MISS_FINISHED = 2;  // promoted, no reveal, round still finished
-    uint8 public constant T_MISS_FAILED = 3;    // promoted, no reveal, round failed
-    uint8 public constant T_NOCOMMIT_FINISHED = 5; // dispatched, no commit, round finished with a result
-    uint8 public constant T_NOCOMMIT_FAILED = 4; // dispatched, no commit, round failed for lack of commits (at least half of the K seats committed)
-    uint8 public constant C_COMMITTED = 0x80;   // code flag: committed in this round, so scored even if frozen
-    uint8 public constant Q_NONE = 0;
-    uint8 public constant Q_CLOSE = 1;
-    uint8 public constant Q_OFF = 2;
-    uint8 public constant Q_FAR = 3;
-
-    /// @dev selection state, one word per change (checkpointed by block number)
-    struct Ck {
-        uint32 fromBlock;
-        uint16 quality;
-        uint16 timeliness;
-        uint8 flags;
-        uint40 blockedUntil;
-        uint64 fee;
-        uint40 callSentAt;
-        uint40 callAnsweredAt;
-    }
-
-    /// @dev state selection never reads
-    struct Meta {
-        address oracle;
-        uint8 offenses;
-        uint40 cleanFrom;       // decay anchor: end of the last block (or registration)
-        uint40 exitAt;          // unbonding release time (0 = not exiting)
-        bool listed;            // in its class lists (see the contract notes; evict, _list)
-        uint96 stake;
-        uint40 pausedAt;        // when it was last paused (eviction counts from it)
-        bytes32 jobId;
-    }
-
-    /// @dev hash-chain head, one entry per change (never overwritten): the next answer must hash to the
-    ///      latest one. An answer's entry holds the revealed value, so the first entry after a block B
-    ///      is the arbiter's next value as of B and when it was revealed (item 9's beacons read it)
-    struct HeadCk {
-        uint32 fromBlock;
-        uint40 at;
-        bytes32 head;
-    }
-
-    struct LenCk {
-        uint32 fromBlock;
-        uint224 len;
-    }
-
-    /// @dev a slot's last move, kept for MAX_DRAW_AGE: ARRIVED = the key was moved INTO this slot at
-    ///      sinceBlock (a draw from before reads a hole); GHOST = the key was moved OUT at sinceBlock and
-    ///      is still stored here (a draw from before reads it, a later one a hole)
-    struct SlotMeta {
-        uint32 sinceBlock;
-        uint40 sinceTime;
-        uint8 kind;
-    }
-
-    struct Cool {
-        uint32 pos;
-        uint40 at;
-    }
-
-    /// @dev a dense list of keys with as-of-block reads (a class list, or the registry)
-    struct SlotList {
-        bytes32[] slots;                      // 0 = a hole; trailing holes are trimmed
-        LenCk[] len;                          // slots.length, checkpointed
-        uint32[] free;                        // holes, checked when taken (an entry may be stale)
-        mapping(uint256 => SlotMeta) meta;
-        Cool[] cooling;                       // ghosts, oldest first, from coolHead on
-        mapping(bytes32 => uint32) posOf;     // slot index + 1 (0 = not in the list)
-        // one word, read once per draw:
-        uint40 dirtyUntil;                    // a move is on record until then (reads check meta)
-        uint32 live;                          // keys in the list
-        uint32 coolHead;
-        uint32 ghosts;                        // ghosts not cleared yet
-        uint32 freeAt;                        // where _compact's pass over `free` resumes
-    }
-    uint8 private constant ARRIVED = 1;
-    uint8 private constant GHOST = 2;
-
-    struct Points {
-        uint16 gain;   // +20  delivered / close
-        uint16 minor;  // -50  off
-        uint16 major;  // -200 far / promoted miss in a finished round
-        uint16 fail;   // -500 promoted, no reveal, round failed
-        uint16 nocommit; // -400 dispatched, no commit, round failed for lack of commits, at least half of K committed
-        uint16 start;  // 500
-        uint16 cap;    // 1000
-        uint16 idle;   // -50  dispatched, no commit, round finished with a result
-    }
-
-    struct Selected {
-        address oracle;
-        bytes32 key;
-        uint256 fee;
-        bytes32 jobId;
-    }
-
-    struct SelectParams {
-        uint256 count;
-        uint256 alpha;
-        uint256 maxFee;
-        uint256 minFee;               // the round's fee floor (item 8): fees below it score as the floor
-        uint256 estimatedBaseCost;
-        uint256 maxFeeBasedScalingFactor;
-        uint64 requestedClass;
-        uint256 excluded;             // up to four class ids, 64 bits each from the low end (0 = none):
-                                      // an arbiter registered in any of them is not drawn
-    }
+contract ReputationKeeper is Ownable, KeeperState {
+    // ------------------------------------------------------------------ constants (KeeperState.sol holds the
+    // values; ReputationKeeperLens serves them as getters at this address)
+    uint8 internal constant T_NONE = K_T_NONE;
+    uint8 internal constant T_DELIVERED = K_T_DELIVERED;
+    uint8 internal constant T_MISS_FINISHED = K_T_MISS_FINISHED;
+    uint8 internal constant T_MISS_FAILED = K_T_MISS_FAILED;
+    uint8 internal constant T_NOCOMMIT_FINISHED = K_T_NOCOMMIT_FINISHED;
+    uint8 internal constant T_NOCOMMIT_FAILED = K_T_NOCOMMIT_FAILED;
+    uint8 internal constant C_COMMITTED = K_C_COMMITTED;
+    uint8 internal constant Q_NONE = K_Q_NONE;
+    uint8 internal constant Q_CLOSE = K_Q_CLOSE;
+    uint8 internal constant Q_OFF = K_Q_OFF;
+    uint8 internal constant Q_FAR = K_Q_FAR;
+    uint8 internal constant ROLE_GATE = K_ROLE_GATE;
+    uint8 internal constant ROLE_SELECT = K_ROLE_SELECT;
+    uint8 internal constant ROLE_SCORE = K_ROLE_SCORE;
+    uint40 internal constant MIN_UNBONDING = K_MIN_UNBONDING;
+    uint40 internal constant MAX_DRAW_AGE = K_MAX_DRAW_AGE;
+    uint40 internal constant MIN_EVICT_AFTER = K_MIN_EVICT_AFTER;
+    address internal constant DEAD = K_DEAD;
 
     // ------------------------------------------------------------------ errors
     error NotApproved();
@@ -223,60 +125,48 @@ contract ReputationKeeper is Ownable {
     event ContractApproval(address indexed aggregator, bool approved);
     event RolesSet(address indexed account, uint8 roles);
 
-    // ------------------------------------------------------------------ storage
     IERC20 public immutable verdiktaToken;
-
-    mapping(bytes32 => Ck[]) internal cks;
-    mapping(bytes32 => Meta) internal metas;
-    mapping(bytes32 => HeadCk[]) internal heads;
-    mapping(uint64 => SlotList) internal lists;          // the listed arbiters of each class
-    mapping(bytes32 => uint64[]) internal classesOf;     // kept while evicted; cleared by completeExit
-    /// @notice What each contract may do (least privilege): ROLE_GATE answers ArbiterOperator's
-    ///         isContractApproved, ROLE_SELECT draws juries and beacons (and sends their health calls),
-    ///         ROLE_SCORE reports outcomes (rewrites scores, blocks, bans, burns). The aggregator needs all
-    ///         three, JuryBeacons only ROLE_SELECT, a contract that only sends requests to operators only
-    ///         ROLE_GATE.
-    mapping(address => uint8) public roles;
-    uint8 public constant ROLE_GATE = 1;
-    uint8 public constant ROLE_SELECT = 2;
-    uint8 public constant ROLE_SCORE = 4;
-    uint8 private constant ROLE_ALL = 7;
-    /// @dev beacon picks awaiting their stage's end: keccak256(caller, keys, atBlock, time picked) -> count.
-    ///      Only a pick recorded here can be charged for silent beacons (missedBeacons), once.
-    mapping(bytes32 => uint256) internal beaconPicks;
-    /// @dev every registered arbiter once (the arbiter pool's draw), a list like the class lists: the
-    ///      pool pick reads it as of the request block
-    SlotList internal reg;
-
-    Points public points = Points(20, 50, 200, 500, 400, 500, 1000, 50);
-    uint256 public stakeRequirement = 100e18;
-    uint40 public lockDuration = 24 hours;
-    uint40 public decayPeriod = 90 days;
-    uint40 public callDeadline = 60;          // D, seconds
-    uint40 public unbondingPeriod = 2 days;   // owner-set, at least MIN_UNBONDING
-    /// @notice Shortest unbonding: a day for the latest draw that can still read a B from before the exit
-    ///         (MAX_DRAW_AGE), then a day for that round to finish and settle, so its penalties land
-    ///         before the stake is refunded. Slot reuse also needs it to be at least MAX_DRAW_AGE.
-    uint40 public constant MIN_UNBONDING = 2 days;
-    /// @notice Oldest request block a selection may read (the aggregator's DRAW_GRACE).
-    uint40 public constant MAX_DRAW_AGE = 1 days;
-    uint8 public maxOffenses = 3;
-    uint96 public burnPerBlock = 0;           // VDKA wei, doubled per earlier offense
-    bool public burnOnBan = false;
-    uint16 public shortlistSize = 60;
-    uint16 public maxScan = 400;              // bound on entries walked per selection
-    uint8 public liveRandom = 3;              // extra random health calls per selection
-    /// @notice How long an arbiter must have been paused, frozen, banned (past its block) before anyone
-    ///         may evict it from its class lists (owner-set, above MIN_EVICT_AFTER). An exiting arbiter
-    ///         is evictable from its exitAt.
-    uint40 public evictAfter = 2 days;
-    /// @notice Shortest evictAfter: an evicted key must have been ineligible at every block a draw can
-    ///         still read (MAX_DRAW_AGE), with a margin.
-    uint40 public constant MIN_EVICT_AFTER = MAX_DRAW_AGE + 1 hours;
-    address public constant DEAD = 0x000000000000000000000000000000000000dEaD;
+    /// @notice The read-only extension (ReputationKeeperLens): views and constants served at this
+    ///         address through the fallback. Created once, in the constructor; no setter.
+    address public immutable lens;
 
     constructor(address token) Ownable(msg.sender) {
         verdiktaToken = IERC20(token);
+        lens = address(new ReputationKeeperLens());
+    }
+
+    // ================================================================== read-only extension (the lens)
+    /// @dev Any selector this contract does not implement is answered by the lens AT THIS ADDRESS, so
+    ///      callers keep one address and one merged ABI. A STATICCALL into lensDelegate(), which
+    ///      delegatecalls the lens: the static frame makes the EVM reject any state change inside the
+    ///      lens, so this is never a write path. Not a proxy: `lens` is an immutable with no setter.
+    fallback() external {
+        (bool ok, bytes memory ret) = address(this).staticcall(
+            abi.encodeWithSelector(this.lensDelegate.selector, msg.data)
+        );
+        // memory-safe: only reads `ret` (Solidity-allocated) and terminates.
+        assembly ("memory-safe") {
+            let p := add(ret, 32)
+            let n := mload(ret)
+            if iszero(ok) { revert(p, n) }
+            return(p, n)
+        }
+    }
+
+    /// @notice Plumbing for the fallback, not for external use: refuses every caller but this contract,
+    ///         and is reached only inside a static frame, so it cannot change state.
+    function lensDelegate(bytes calldata data) external {
+        if (msg.sender != address(this)) revert NotApproved();
+        address target = lens;
+        // memory-safe: scratch at the free memory pointer, and the block terminates.
+        assembly ("memory-safe") {
+            let p := mload(0x40)
+            calldatacopy(p, data.offset, data.length)
+            let ok := delegatecall(gas(), target, p, data.length, 0, 0)
+            returndatacopy(p, 0, returndatasize())
+            if iszero(ok) { revert(p, returndatasize()) }
+            return(p, returndatasize())
+        }
     }
 
     modifier onlyRole(uint8 r) {
@@ -289,11 +179,6 @@ contract ReputationKeeper is Ownable {
     }
 
     // ================================================================== checkpoints
-    function _cur(bytes32 key) internal view returns (Ck memory c) {
-        Ck[] storage a = cks[key];
-        uint256 n = a.length;
-        if (n > 0) c = a[n - 1];
-    }
 
     /// @dev write the current state: overwrite this block's checkpoint, or append a new one
     function _write(bytes32 key, Ck memory c) internal {
@@ -330,21 +215,6 @@ contract ReputationKeeper is Ownable {
     }
 
     // ================================================================== dense lists (see the contract notes)
-    /// @dev the key at `pos` as of block `b` (0 = a hole). `dirty`: a move is on record (_dirty)
-    function _slot(SlotList storage L, uint256 pos, uint256 b, bool dirty) internal view returns (bytes32 k) {
-        if (pos >= L.slots.length) return bytes32(0);     // trimmed since b: it was a hole
-        k = L.slots[pos];
-        if (dirty && k != bytes32(0)) {
-            SlotMeta memory m = L.meta[pos];
-            if (m.kind == ARRIVED ? b < m.sinceBlock : (m.kind == GHOST && b >= m.sinceBlock)) return bytes32(0);
-        }
-    }
-
-    /// @dev whether reads must check the slots' move records: a move is younger than MAX_DRAW_AGE, or a
-    ///      ghost has not been cleared yet (it still holds its key, which now lives in another slot)
-    function _dirty(SlotList storage L) internal view returns (bool) {
-        return block.timestamp <= L.dirtyUntil || L.ghosts != 0;
-    }
 
     /// @dev add `key`: into a hole if one is waiting, else at the end. The caller guarantees the key was
     ///      ineligible at every block before this one.
@@ -527,19 +397,6 @@ contract ReputationKeeper is Ownable {
             || (c.flags & F_CALL_PENDING != 0 && block.timestamp > uint256(c.callSentAt) + callDeadline + ea);
         if (!m.listed || !ok) revert NotEvictable();
         _unlist(key, m);
-    }
-
-    function _lenAtOf(LenCk[] storage a, uint256 b) internal view returns (uint256) {
-        uint256 hi = a.length;
-        if (hi == 0) return 0;
-        if (a[hi - 1].fromBlock <= b) return a[hi - 1].len;
-        uint256 lo = 0;
-        while (lo < hi) {
-            uint256 mid = (lo + hi) / 2;
-            if (a[mid].fromBlock > b) hi = mid;
-            else lo = mid + 1;
-        }
-        return lo > 0 ? a[lo - 1].len : 0;
     }
 
     function _onlyArbiterOwner(bytes32 key) internal view returns (Meta storage m) {
@@ -842,24 +699,7 @@ contract ReputationKeeper is Ownable {
         }
     }
 
-    /// @dev frozen at a past time t: a call sent more than D before t and not answered by t. Lossy if a
-    ///      later call has replaced it, but a later call means the arbiter was selectable, so unfrozen.
-    function _frozenWhen(Ck memory c, uint256 t) internal view returns (bool) {
-        if (uint256(c.callSentAt) + callDeadline >= t) return false;
-        return c.flags & F_CALL_PENDING != 0 || c.callAnsweredAt > t;
-    }
-
-    function _frozenAt(Ck memory c, uint256 t) internal view returns (bool) {
-        return c.flags & F_CALL_PENDING != 0 && t > uint256(c.callSentAt) + callDeadline;
-    }
-
     // ================================================================== selection
-    function _eligibleAt(Ck memory c, uint256 maxFee, uint256 t) internal view returns (bool) {
-        uint8 f = c.flags;
-        if (f & (F_PAUSED | F_BANNED | F_EXITING) != 0 || f & F_REGISTERED == 0) return false;
-        if (f & F_UNDERSTAKED != 0 || c.blockedUntil > t || c.fee > maxFee) return false;
-        return !_frozenAt(c, t);
-    }
 
     function _weight(Ck memory c, SelectParams calldata sp) internal view returns (uint256) {
         uint256 rep = ((1000 - sp.alpha) * c.quality + sp.alpha * c.timeliness) / 1000;  // 0..cap
@@ -1201,105 +1041,11 @@ contract ReputationKeeper is Ownable {
     }
 
     // ================================================================== views
-    struct ArbiterView {
-        address oracle;
-        uint256 quality;
-        uint256 timeliness;
-        uint256 offenses;
-        uint256 flags;
-        uint256 blockedUntil;
-        uint256 fee;
-        uint256 callSentAt;
-        uint256 callAnsweredAt;
-        uint256 stake;
-        uint256 checkpoints;
-        uint256 exitAt;          // when completeExit is allowed (0 = not exiting)
-    }
-
-    function getArbiter(bytes32 key) external view returns (ArbiterView memory v) {
-        Ck memory c = _cur(key);
-        Meta storage m = metas[key];
-        v = ArbiterView(m.oracle, c.quality, c.timeliness, m.offenses, c.flags, c.blockedUntil, c.fee,
-            c.callSentAt, c.callAnsweredAt, m.stake, cks[key].length, m.exitAt);
-    }
-
-    function jobIdOf(bytes32 key) external view returns (bytes32) {
-        return metas[key].jobId;
-    }
 
     /// @notice The operator and job of `key` (the aggregator's reveal dispatch)
     function oracleJob(bytes32 key) external view returns (address, bytes32) {
         Meta storage m = metas[key];
         return (m.oracle, m.jobId);
-    }
-
-    /// @notice The classes the arbiter is registered in (emptied by completeExit; its slots are freed).
-    function arbiterClasses(bytes32 key) external view returns (uint64[] memory) {
-        return classesOf[key];
-    }
-
-    function isFrozen(bytes32 key) external view returns (bool) {
-        return _frozenAt(_cur(key), block.timestamp);
-    }
-
-    /// @notice What an arbiter's node needs to answer its health calls: whether a call is outstanding,
-    ///         when it was sent, and the current hash-chain head (the next answer is its preimage).
-    ///         One call, so a Chainlink job can read it with a single ethcall (TODO item 16).
-    function healthState(bytes32 key) external view returns (bool pending, uint256 sentAt, bytes32 head) {
-        Ck memory c = _cur(key);
-        pending = c.flags & F_CALL_PENDING != 0;         // also while re-syncing: the next answer sends the call
-        sentAt = c.callSentAt;
-        HeadCk[] storage a = heads[key];
-        if (a.length > 0) head = a[a.length - 1].head;
-    }
-
-    function isEligible(bytes32 key, uint256 maxFee) external view returns (bool) {
-        return _eligibleAt(_cur(key), maxFee, block.timestamp);
-    }
-
-    /// @notice Number of arbiters currently eligible for `cls` at fee ceiling `maxFee` (off-chain view).
-    function eligibleCount(uint64 cls, uint256 maxFee) external view returns (uint256 c) {
-        SlotList storage list = lists[cls];
-        bool dirty = _dirty(list);
-        for (uint256 i = 0; i < list.slots.length; i++) {
-            bytes32 k = _slot(list, i, block.number, dirty);
-            if (k != bytes32(0) && _eligibleAt(_cur(k), maxFee, block.timestamp)) c++;
-        }
-    }
-
-    /// @notice Slots in the class list, holes included (what a selection walks)
-    function classSize(uint64 cls) external view returns (uint256) {
-        return lists[cls].slots.length;
-    }
-
-    /// @notice Slots of `cls` that hold no listed arbiter: holes, and ghosts waiting out their day
-    function freeSlotCount(uint64 cls) external view returns (uint256) {
-        return lists[cls].slots.length - lists[cls].live;
-    }
-
-    /// @notice A class list's health: its slots (what a selection walks, against maxScan), the arbiters
-    ///         listed in it, and the ghosts still waiting out their day. slots - listed is what a draw
-    ///         wastes visits on; it falls to 0 as holes are closed (compact) and ghosts age out. Listed
-    ///         arbiters that are paused, frozen or priced out also cost visits: see eligibleCount, evict.
-    function classStats(uint64 cls) external view returns (uint256 slots, uint256 listed, uint256 ghosts) {
-        SlotList storage L = lists[cls];
-        return (L.slots.length, L.live, L.ghosts);
-    }
-
-    /// @notice The arbiter's slot index in `cls` plus one (0 = not in the list)
-    function slotIn(bytes32 key, uint64 cls) external view returns (uint256) {
-        return lists[cls].posOf[key];
-    }
-
-    /// @notice Whether the arbiter is in its class lists (false while evicted, or before its first answer
-    ///         when registered with head 0)
-    function isListed(bytes32 key) external view returns (bool) {
-        return metas[key].listed;
-    }
-
-    /// @notice Whether a selection walks the whole class list now (see scansAllAt)
-    function scansAll(uint64 cls) external view returns (bool) {
-        return lists[cls].slots.length <= maxScan;
     }
 
     /// @notice Whether a selection as of block `atBlock` walks the whole class list, so that whether it
@@ -1333,27 +1079,12 @@ contract ReputationKeeper is Ownable {
         return address(0);
     }
 
-    /// @notice Registered arbiters (exited ones are removed; banned ones stay until they complete their exit)
-    function registryLength() external view returns (uint256) {
-        return reg.live;
-    }
-
-    /// @notice Registry slots, holes included (what the pool pick draws from)
-    function registrySlots() external view returns (uint256) {
-        return reg.slots.length;
-    }
-
     // ================================================================== owner configuration
     /// @notice v1 name for approvedContracts, kept because every deployed ArbiterOperator gates requests
     ///         with rk.isContractApproved(requester) for each keeper on its list (and checks the function
     ///         exists when the keeper is added). Without it every dispatch to a real operator reverts.
     function isContractApproved(address c) external view returns (bool) {
         return roles[c] & ROLE_GATE != 0;
-    }
-
-    /// @notice Whether `c` holds every role (what setApproved grants; the deploy scripts read it)
-    function approvedContracts(address c) external view returns (bool) {
-        return roles[c] == ROLE_ALL;
     }
 
     /// @notice Grant or revoke every role (an aggregator). Use setRoles for less.

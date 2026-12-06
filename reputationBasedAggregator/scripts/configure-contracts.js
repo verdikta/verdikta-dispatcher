@@ -32,7 +32,7 @@ async function main() {
   const aggregatorInfo = await deployments.get("ReputationAggregator");
 
   const keeper     = await ethers.getContractAt(
-    "ReputationKeeper",
+    require("./lib/keeperAbi").keeperAbi(hre),   // with the lens's views
     keeperInfo.address
   );
   const aggregator = await ethers.getContractAt(

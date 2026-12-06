@@ -527,7 +527,7 @@ describe("JuryBeacons (item 9's beacon flag)", function () {
   // Review 2026-12-01: a beacon contract is bound to one keeper for life. Set with another keeper, a
   // beacon round's health calls went to the old keeper, nobody answered, and the prepay was forfeited.
   it("setContracts refuses a beacon contract bound to another keeper, and takes the matching pair or none", async () => {
-    const Keeper = await ethers.getContractFactory("ReputationKeeper");
+    const Keeper = await H.keeperFactory();
     const other = await Keeper.deploy(await keeper.verdiktaToken());
     const before = [await agg.keeper(), await agg.beacons()];
     await expect(agg.setContracts(other.target, before[1])).to.be.revertedWithCustomError(agg, "InvalidConfig");

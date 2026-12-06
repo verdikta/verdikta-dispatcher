@@ -506,12 +506,12 @@ contract ReputationAggregator is Ownable, ReentrancyGuardTransient, Pausable {
             seed = keccak256(abi.encodePacked(aggId, r.sealedHash, mix));
             anchor = readyAt;
         }
-        ReputationKeeper.Selected[] memory sel;
+        KeeperState.Selected[] memory sel;
         (uint256 atB, uint256 atT) = (r.requestBlock, r.requestTime);
         uint256 g = gasleft();
         try keeper.selectArbiters(
-            ReputationKeeper.SelectParams(r.K, r.alpha, eff, r.minFee, r.baseCost, r.scaling, r.cls, r.excluded), seed, atB, atT
-        ) returns (ReputationKeeper.Selected[] memory s_) {
+            KeeperState.SelectParams(r.K, r.alpha, eff, r.minFee, r.baseCost, r.scaling, r.cls, r.excluded), seed, atB, atT
+        ) returns (KeeperState.Selected[] memory s_) {
             sel = s_;
         } catch {
             if (gasleft() < g / 63) revert OutOfGas();
@@ -573,7 +573,7 @@ contract ReputationAggregator is Ownable, ReentrancyGuardTransient, Pausable {
         bytes32 aggId,
         uint256 id,
         uint256 i,
-        ReputationKeeper.Selected memory s,
+        KeeperState.Selected memory s,
         bytes memory tpl,
         uint256 effMaxFee,
         uint256 minFee

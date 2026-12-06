@@ -45,8 +45,22 @@ module.exports = async ({ deployments, getNamedAccounts, ethers, network }) => {
   // below then pointed the live aggregator at an empty keeper: no arbiters, every request failing.
   // To replace a contract on purpose, follow the swap runbook (docs/contracts/reputation-aggregator.md)
   // or deploy with --reset on a network with nothing live.
-  const keeper = await deploy("ReputationKeeper", { ...opts, args: [TOKEN_ADDR], skipIfAlreadyDeployed: true });
-  if (keeper.newlyDeployed) await verifyContract(keeper.address, [TOKEN_ADDR], "contracts/ReputationKeeper.sol:ReputationKeeper");
+  // The keeper's constructor creates its lens (ReputationKeeperLens), whose views and constants the
+  // keeper serves at its own address. The deployment is recorded with the merged ABI, so `read` and
+  // every script that takes the ABI from the deployment can call them.
+  const hre = require("hardhat");
+  const { keeperAbi } = require("../scripts/lib/keeperAbi");
+  const keeperArtifact = await deployments.getArtifact("ReputationKeeper");
+  const keeper = await deploy("ReputationKeeper", {
+    ...opts, args: [TOKEN_ADDR], skipIfAlreadyDeployed: true,
+    contract: { ...keeperArtifact, abi: keeperAbi(hre) },
+  });
+  if (keeper.newlyDeployed) {
+    await verifyContract(keeper.address, [TOKEN_ADDR], "contracts/ReputationKeeper.sol:ReputationKeeper");
+    const lens = await read("ReputationKeeper", "lens");
+    console.log("Keeper lens:", lens);
+    await verifyContract(lens, [], "contracts/ReputationKeeperLens.sol:ReputationKeeperLens");
+  }
 
   const beacons = await deploy("JuryBeacons", { ...opts, args: [keeper.address], skipIfAlreadyDeployed: true });
   if (beacons.newlyDeployed) await verifyContract(beacons.address, [keeper.address], "contracts/JuryBeacons.sol:JuryBeacons");

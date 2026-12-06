@@ -77,7 +77,7 @@ const {
 async function collect(argv) {
   const provider = ethers.provider;
   const aggAbi = (await hre.artifacts.readArtifact("ReputationAggregator")).abi;
-  const keeperAbi = (await hre.artifacts.readArtifact("ReputationKeeper")).abi;
+  const keeperAbi = require("./lib/keeperAbi").keeperAbi(hre)   // with the lens's views;
   const agg = new ethers.Contract(argv.aggregator, aggAbi, provider);
 
   // ---- aggregator config ----

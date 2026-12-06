@@ -70,7 +70,7 @@ async function resolveVdkta() {
     const vdkaAddr   = await resolveVdkta();
     console.log("Keeper:", keeperAddr, "\nwVDKA :", vdkaAddr, "\n");
 
-    const keeperAbi = (await hre.artifacts.readArtifact("ReputationKeeper")).abi;
+    const keeperAbi = require("./lib/keeperAbi").keeperAbi(hre)   // with the lens's views;
     const keeper = new ethers.Contract(keeperAddr, keeperAbi, signer);
     const verdikta = new ethers.Contract(vdkaAddr, [
       "function balanceOf(address) view returns (uint256)",

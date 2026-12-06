@@ -679,7 +679,7 @@ describe("ReputationAggregator flow (items 14, 9 and 11)", function () {
     it("operators that gate on the keeper (as ArbiterOperator does) refuse an unapproved aggregator", async () => {
       const r = await drv.request();
       expect(Object.keys(r.slots).length).to.equal(6);                       // approved: all dispatched
-      const other = await (await ethers.getContractFactory("ReputationKeeper")).deploy(core.token.target);
+      const other = await (await H.keeperFactory()).deploy(core.token.target);
       for (const a of arbs) await a.op.setGate(other.target);                // a keeper list without this aggregator
       const x = await drv.requestOnly();
       await mine(1);

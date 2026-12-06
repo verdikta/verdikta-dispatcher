@@ -118,7 +118,7 @@ async function main() {
     address = d.address;
     fromBlock = fromBlock || d.receipt?.blockNumber || 0;
   }
-  const keeper = await ethers.getContractAt("ReputationKeeper", address);
+  const keeper = await ethers.getContractAt(require("./lib/keeperAbi").keeperAbi(hre), address);   // with the lens's views
   const head = await ethers.provider.getBlockNumber();
   const keys = new Set();
   for (let b = fromBlock; b <= head; b += 10_000) {

@@ -11,7 +11,7 @@ async function deployRecording() {
   const [deployer] = await ethers.getSigners();
   const link = await (await ethers.getContractFactory("RecordingLink")).deploy();
   const token = await (await ethers.getContractFactory("TestToken")).deploy();
-  const keeper = await (await ethers.getContractFactory("ReputationKeeper")).deploy(await token.getAddress());
+  const keeper = await (await H.keeperFactory()).deploy(await token.getAddress());
   const aggLib = await (await ethers.getContractFactory("AggregatorLib")).deploy();
   const scoring = await (await ethers.getContractFactory("ScoringLib")).deploy();
   const F = await ethers.getContractFactory("ReputationAggregator", {

@@ -1,5 +1,7 @@
 // Shared fixtures for the reputation v2 tests.
 const { ethers } = require("hardhat");
+const hre = require("hardhat");
+const { keeperAbi, keeperFactory } = require("../scripts/lib/keeperAbi");
 
 const abi = ethers.AbiCoder.defaultAbiCoder();
 const T = { NONE: 0, DELIVERED: 1, MISS_FINISHED: 2, MISS_FAILED: 3, NOCOMMIT_FAILED: 4, NOCOMMIT_FINISHED: 5 };
@@ -36,7 +38,7 @@ async function deployCore({ withAggregator = true } = {}) {
   const [deployer] = await ethers.getSigners();
   const link = await (await ethers.getContractFactory("MockLinkToken")).deploy(10n ** 27n);
   const token = await (await ethers.getContractFactory("TestToken")).deploy();
-  const keeper = await (await ethers.getContractFactory("ReputationKeeper")).deploy(await token.getAddress());
+  const keeper = await (await keeperFactory(hre)).deploy(await token.getAddress());   // with the lens's views
   let agg = null, aggLib = null, scoring = null, beacons = null;
   if (withAggregator) {
     aggLib = await (await ethers.getContractFactory("AggregatorLib")).deploy();
@@ -135,6 +137,7 @@ async function fulfil(req, node, response, cid) {
 }
 
 module.exports = {
+  keeperAbi: () => keeperAbi(hre), keeperFactory: () => keeperFactory(hre),
   abi, T, Q, COMMITTED, code, STAKE, FEE, MAX_FEE, BASE_COST, HISTORY, vec, jury, JURY, quote,
   makeChain, deployCore, registerArbiters, saltHex, commitWord, oracleRequests, fulfil, installHistory, recordHash,
 };

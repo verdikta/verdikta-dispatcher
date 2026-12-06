@@ -19,7 +19,11 @@ module.exports = {
     compilers: [
       {
         version: "0.8.30",
-        settings: { optimizer: { enabled: true, runs: 20 }, viaIR: true, evmVersion: "cancun" },
+        settings: {
+          optimizer: { enabled: true, runs: 20 }, viaIR: true, evmVersion: "cancun",
+          // storageLayout: test/keeper.lens.test.js compares the keeper's layout with its lens's
+          outputSelection: { "*": { "*": ["storageLayout"] } },
+        },
       },
     ],
   },
