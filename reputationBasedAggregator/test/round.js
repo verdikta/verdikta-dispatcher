@@ -156,7 +156,7 @@ class RoundDriver {
 
   async reveal(round, slot, kind = "reveal") {
     const s = round.slots[slot];
-    const cid = `QmJustification${slot}:${H.saltHex(s.salt)}`;
+    const cid = `${this.cidOf ? this.cidOf(slot) : `QmJustification${slot}`}:${H.saltHex(s.salt)}`;
     const rcpt = await (await H.fulfil(s.revealReq, s.arb.node, s.reveal, cid)).wait();
     return this.log(kind, rcpt);
   }

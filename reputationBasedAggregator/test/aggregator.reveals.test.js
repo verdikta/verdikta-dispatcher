@@ -27,8 +27,9 @@ describe("ReputationAggregator: what is kept of a reveal (review 2026-11-28, blo
     await H.installHistory();
   });
 
-  async function round(N, vectors) {
+  async function round(N, vectors, cidOf) {
     const drv = new RoundDriver(core, arbs, requester, { jury: jury(N) });
+    drv.cidOf = cidOf;
     const r = await drv.fullRound({ vectors, settle: false });
     return { r, drv, gas: Math.max(...drv.gas["finalizing reveal (Nth)"]) };
   }
@@ -49,10 +50,23 @@ describe("ReputationAggregator: what is kept of a reveal (review 2026-11-28, blo
     });
   }
 
+  // The budget the arbiter's side is built on: ArbiterOperator refuses to start a callback with less
+  // than 4,000,000 gas (its MY_MINIMUM_CONSUMER_GAS_LIMIT), and the node's job sends 9,000,000. With
+  // the longest CID a reveal may carry (100 characters) on every seat, as with short ones.
+  // NOTE, for future consideration (2026-12-06): the margin at N = 27 is thin. Six values with
+  // 100-character CIDs measured 3,213,646 gas against the 3,300,000 asserted here (N = 13: 2,488,693;
+  // N = 40: 1,752,684). Anything that adds cost to finalization will trip this test. The options
+  // then are to cut the kept length at N <= 27 below 6, or to raise this ceiling, which is safe up
+  // to about 3.9M (the operator's 4,000,000 less the 1/64 the call keeps back) and needs no
+  // redeploy of the operators.
+  const longCid = (s) => "Q".repeat(97) + String(100 + s);
   it("the finalizing reveal stays under 3.3M gas at the worst shape of each tier", async () => {
     for (const [N, sent] of [[13, 30], [27, 20], [40, 20]]) {
-      const { gas } = await round(N, spread(sent));
-      expect(gas, `N = ${N}, ${sent} values sent`).to.be.lessThan(3_300_000);
+      for (const cidOf of [undefined, longCid]) {
+        const { gas } = await round(N, spread(sent), cidOf);
+        console.log(`      N = ${N}, ${cidOf ? "100-character" : "short"} CIDs: ${gas} gas`);
+        expect(gas, `N = ${N}, ${sent} values sent`).to.be.lessThan(3_300_000);
+      }
     }
   });
 
