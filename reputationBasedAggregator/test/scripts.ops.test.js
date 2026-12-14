@@ -10,7 +10,8 @@ const { RoundDriver } = require("./round");
 const V2 = require("../scripts/lib/v2-ops");
 const { refund } = require("../scripts/refund");
 const { registerArbiters } = require("../scripts/register-oracle");
-const { unregisterArbiters } = require("../scripts/unregister-oracle");
+const { unregisterArbiters, resolveKeys } = require("../scripts/unregister-oracle");
+const stats = require("../scripts/arbiter-stats");
 const { monitor } = require("../scripts/monitor-contracts");
 const { poll } = require("../scripts/oracle-poller");
 const { history } = require("../scripts/agg-history");
@@ -330,6 +331,107 @@ describe("v2 operations scripts", function () {
       r = await unregisterArbiters(ctx, { keys, send: true, log });
       expect(r.every((x) => x.action === null)).to.equal(true);
       expect(text()).to.match(/not registered/);
+    });
+  });
+
+  describe("unregister-oracle.js: naming the arbiters", () => {
+    it("finds them by key, by operator and job id, or by class, and skips one the caller may not remove", async () => {
+      const [, , , stranger] = await ethers.getSigners();
+      expect(await resolveKeys(ctx, { keys: ["0x01"] })).to.deep.equal(["0x01"]);
+      expect((await resolveKeys(ctx, { cls: 1 })).sort()).to.deep.equal(arbs.map((a) => a.key).sort());
+      expect(await resolveKeys(ctx, { cls: "1", oracle: arbs[3].opAddr })).to.deep.equal([arbs[3].key]);
+      const why = async (o) => { try { await resolveKeys(ctx, o); } catch (e) { return e.message; } return null; };
+      expect(await why({ cls: 9 })).to.match(/No registered arbiter of class 9/);
+      expect(await why({})).to.match(/Name the arbiters/);
+      expect(await why({ oracle: arbs[0].opAddr })).to.match(/No arbiters named/);
+      expect(await why({ oracle: "0x12" })).to.match(/Not an address/);
+
+      // one that has left is no longer of its class
+      await keeper.requestExit(arbs[0].key);
+      await time.increase(Number(await keeper.unbondingPeriod()) + 1);
+      await keeper.completeExit(arbs[0].key);
+      expect((await resolveKeys(ctx, { cls: 1 })).length).to.equal(11);
+
+      // a stranger is refused by the keeper for each, and the list goes on
+      const r = await unregisterArbiters({ keeper: keeper.connect(stranger), provider: ethers.provider }, { keys: [arbs[1].key, arbs[2].key], send: true, log });
+      expect(r.map((x) => [x.sent, x.refused])).to.deep.equal([[false, "NotArbiterOwner"], [false, "NotArbiterOwner"]]);
+      expect(text()).to.match(/requestExit refused: NotArbiterOwner/);
+      expect((await V2.readArbiter(keeper, arbs[1].key, await time.latest())).status).to.equal("active");
+    });
+  });
+
+  describe("arbiter-stats.js", () => {
+    it("collects v2 rounds (jury, seats, commits, decoded reveals, the registry) and fits them", async () => {
+      const first = await ethers.provider.getBlockNumber();
+      const a = await drv.fullRound({ vectors: (sl) => H.vec(700_000 + sl * 10_000) });
+      const b = await drv.fullRound({ vectors: (sl) => H.vec(700_000 + sl * 10_000) });
+      // a round that fails in its reveal phase: one reveal of the four it needs
+      const c = await drv.request();
+      await drv.answerAll(c);
+      for (const sl of [0, 1, 2, 3, 4]) await drv.commit(c, sl, H.vec(600_000));
+      if (!c.closing) { await time.increase(Number(await agg.tPlus()) + 1); await drv.closeCommits(c); }
+      await drv.promote(c);
+      await drv.reveal(c, drv.promotedSlots(c)[0]);
+      await time.increase(H.JURY.timeout + 1);
+      await drv.settle(c);
+
+      const data = await stats.collectData({
+        provider: ethers.provider, agg, keeper, registryFromBlock: 0, network: "hardhat",
+        fromBlock: first, toBlock: await ethers.provider.getBlockNumber(), log,
+      });
+      expect(data.meta.version).to.equal(2);
+      expect(data.config).to.include({ k: "6", m: "5", n: "4", p: "3", timeout: "900", bonus: "3", shortlistSize: "60", pointsCap: "1000" });
+      expect(data.juries).to.deep.equal({ "6/5/4/3/900": 3 });
+      expect(data.registry.length).to.equal(12);
+      expect(data.registry[0]).to.include.keys("oracle", "jobId", "key", "classes", "active", "quality", "timeliness", "fee");
+      expect(data.rounds.length).to.equal(3);
+      const by = Object.fromEntries(data.rounds.map((r) => [r.aggId, r]));
+      for (const round of [a, b]) {
+        const r = by[round.aggId.toLowerCase()];
+        expect(r.selected.length).to.equal(6);
+        expect(r.commits.length).to.equal(6);
+        expect(r.reveals.length).to.equal(5);
+        expect(r.reveals.filter((v) => v.late).length).to.equal(1);
+        expect(r.fulfilled.aggregated.length).to.equal(2);
+        expect(r.drawTs).to.be.at.least(r.reqTs);
+        expect(r.timedOut).to.equal(undefined);
+        for (const v of r.reveals) {
+          const s = round.slots[v.slot];
+          expect(v.scores).to.deep.equal(s.reveal.map(String));           // decoded from the operator's transaction
+          expect(v.operator).to.equal(s.arb.opAddr);
+          expect(v.requestId).to.equal(s.revealReq.requestId.toLowerCase());
+        }
+        for (const x of r.selected) {
+          expect(x.oracle).to.equal(round.slots[x.slot].arb.opAddr);
+          expect(x.jobId).to.equal(round.slots[x.slot].arb.jobId);
+        }
+        expect(r.selected.filter((x) => x.flags & 4).length).to.equal(5);  // the promoted seats
+      }
+      const failed = by[c.aggId.toLowerCase()];
+      expect(failed).to.include({ failedPhase: "reveal", timedOut: true });
+      expect(failed.fulfilled).to.equal(undefined);
+      expect(failed.commits.length).to.equal(5);
+      expect(failed.reveals.length).to.equal(1);
+
+      lines.length = 0;
+      const res = stats.analyze({ dataObject: JSON.parse(JSON.stringify(data, (_, v) => (typeof v === "bigint" ? v.toString() : v))), class: 1, alpha: 500, "outcome-index": 0, "min-obs": 1, "min-rep-dof": 1, top: 5, log });
+      expect(res.observations).to.equal(11);
+      expect(res.outcomes).to.deep.equal({ finalized: 2, commitTimeout: 0, revealTimeout: 1 });
+      expect(res.params).to.include({ k_commit_poll: 6, m_reveal: 5, n_required: 4, p_cluster: 3, bonus_multiplier: 3, response_timeout_s: 900, shortlist_size: 60 });
+      // the failed round cost its silent seats their standing: only arbiters still active count
+      const active = data.registry.filter((o) => o.active).length;
+      expect(active).to.be.within(1, 12);
+      expect(res.params.eligible_oracles).to.equal(active);
+      // every arbiter is at the starting scores or a little above: the keeper's 1000..2000 reputation factor
+      expect(res.params.min_score_for_selection).to.be.within(1000, 2000);
+      expect(res.params.max_score_for_selection).to.be.within(res.params.min_score_for_selection, 2000);
+      expect(text()).to.match(/rounds: 2 finalized, 0 commit timeouts, 1 reveal timeouts/);
+      // four of the five promoted seats of the failed round never revealed
+      expect(text()).to.match(/reveal 80\.0% in reveal-timeout rounds/);
+
+      let err;
+      try { stats.analyze({ dataObject: { meta: {}, rounds: [] }, log }); } catch (e) { err = e; }
+      expect(err.message).to.match(/collected from a v1 aggregator/);
     });
   });
 

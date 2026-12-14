@@ -1,5 +1,6 @@
 // scripts/estimate-deploy-cost.js
-// run this way: npx hardhat run scripts/estimate-deploy-cost.js
+// What a v2 deployment costs on an OP Stack chain (L2 execution + L1 data), contract by contract.
+// run this way: npx hardhat run scripts/estimate-deploy-cost.js --network base_sepolia
 //
 require("dotenv").config({ path: require("path").join(__dirname, "..", ".env") });
 const hre = require("hardhat");
@@ -49,59 +50,38 @@ async function main() {
   const net = hre.network.name;
   console.log("=== Estimating deploy costs on:", net, "===");
 
-  // Get constructor args based on network (matches your deploy scripts)
+  // Constructor arguments as deploy/ passes them
   const LINK_MAP = {
-    base:         "0xd886e2286fd1073df82462ea1822119600af80b6",
+    base:         "0x88Fb150BDc53A65fe94Dea0c9BA0a6dAf8C6e196",
     base_sepolia: "0xE4aB69C077896252FAFBD49EFD26B5D171A32410",
   };
   const linkAddr = LINK_MAP[net];
   if (!linkAddr) throw new Error(`No LINK token address for ${net}`);
-
   const tokenAddr = (net === "base"
     ? process.env.WRAPPED_VERDIKTA_TOKEN_BASE
     : process.env.WRAPPED_VERDIKTA_TOKEN_BASE_SEPOLIA) || null;
+  if (!tokenAddr) throw new Error(`No WRAPPED_VERDIKTA_TOKEN set for ${net} (the keeper's constructor argument)`);
 
-  // 0. AggregatorLib (no constructor args) — the aggregator links against it.
-  const lib = await estimate("AggregatorLib", []);
-
-  // 1. Aggregator (LINK + placeholder keeper), linked to a placeholder library address.
-  //    The constructor never calls the library, so the linked address does not affect
-  //    deploy gas — any valid 20-byte address works for the estimate.
-  const LIB_PLACEHOLDER = "0x" + "11".repeat(20);
-  const agg = await estimate("ReputationAggregator", [linkAddr, ethers.ZeroAddress], {
-    "contracts/AggregatorLib.sol:AggregatorLib": LIB_PLACEHOLDER,
-  });
-
-  // 2. Keeper (wrapped Verdikta token) — OPT-IN only. The reuse-keeper deploy
-  //    (deploy_just_aggregator.js) does NOT redeploy the keeper, so by default we estimate
-  //    just the lib + aggregator. Set ESTIMATE_KEEPER=1 to also estimate a fresh keeper.
-  const estimateKeeper = !!process.env.ESTIMATE_KEEPER;
-  if (estimateKeeper && !tokenAddr) {
-    throw new Error(`ESTIMATE_KEEPER set but no WRAPPED_VERDIKTA_TOKEN for ${net}`);
-  }
-  const kep = estimateKeeper ? await estimate("ReputationKeeper", [tokenAddr]) : null;
-
-  const sum = (...xs) => xs.reduce((a, b) => a + parseFloat(b), 0).toFixed(6);
-
-  console.log("AggregatorLib:", lib);
-  console.log("Aggregator   :", agg);
-  console.log("TOTAL (this deploy: lib + aggregator):", {
-    totalEth: sum(lib.totalEth, agg.totalEth),
-    l1Eth:    sum(lib.l1FeeEth, agg.l1FeeEth),
-    l2Eth:    sum(lib.l2FeeEth, agg.l2FeeEth),
-  });
-
-  if (kep) {
-    console.log("Keeper       :", kep);
-    console.log("TOTAL (full: lib + aggregator + keeper):", {
-      totalEth: sum(lib.totalEth, agg.totalEth, kep.totalEth),
-      l1Eth:    sum(lib.l1FeeEth, agg.l1FeeEth, kep.l1FeeEth),
-      l2Eth:    sum(lib.l2FeeEth, agg.l2FeeEth, kep.l2FeeEth),
-    });
-  } else {
-    console.log("Keeper       : skipped (reuse-keeper deploy doesn't redeploy it; set ESTIMATE_KEEPER=1 to include)");
-  }
+  // A v2 deployment is six contracts in five transactions (deploy/01_aggregator.js, 02_keeper.js):
+  // the two libraries, the aggregator linked to them, the keeper (whose constructor creates its
+  // lens, ReputationKeeperLens, so the lens is inside the keeper's figure) and JuryBeacons.
+  // No constructor calls a library or the keeper, so placeholder addresses do not change the gas.
+  const PLACE = (b) => "0x" + b.repeat(20);
+  const rows = [
+    ["AggregatorLib", await estimate("AggregatorLib", [])],
+    ["ScoringLib", await estimate("ScoringLib", [])],
+    ["ReputationAggregator", await estimate("ReputationAggregator", [linkAddr, ethers.ZeroAddress], {
+      "contracts/AggregatorLib.sol:AggregatorLib": PLACE("11"),
+      "contracts/ScoringLib.sol:ScoringLib": PLACE("22"),
+    })],
+    ["ReputationKeeper + lens", await estimate("ReputationKeeper", [tokenAddr])],
+    ["JuryBeacons", await estimate("JuryBeacons", [PLACE("33")])],
+  ];
+  const sum = (k) => rows.reduce((a, [, r]) => a + parseFloat(r[k]), 0).toFixed(6);
+  for (const [name, r] of rows) console.log(`${name.padEnd(24)}`, r);
+  console.log("TOTAL (contracts):", { totalEth: sum("totalEth"), l1Eth: sum("l1FeeEth"), l2Eth: sum("l2FeeEth") });
+  console.log("Not included: the wiring and configuration transactions (setApproved, setRoles, " +
+    "JuryBeacons.setApproved, setContracts, setLimits, setParams), six small calls.");
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });
-

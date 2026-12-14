@@ -14,35 +14,39 @@
         g_js and e_jsr can only be separated when the SAME arbiter scored the SAME submission
         more than once. Historical traffic rarely has that; the `poll` command creates it.
       Race / latency (assumption E):
-          commit delay (request -> CommitReceived)        -> honest_commit_median_s, honest_latency_sigma
+          commit delay (draw -> CommitReceived)           -> honest_commit_median_s, honest_latency_sigma
           reveal delay (reveal dispatch -> reveal)        -> honest_reveal_median_s
           slots that never commit / reveal                -> honest_no_show_prob
       Pool and protocol (assumption D, contract config):
           eligible arbiters for the class, selection-weight range -> eligible_oracles, min/max_score_for_selection
-          K, M, N, P, bonus, timeout, shortlist, median fee       -> k_commit_poll ... oracle_fee_eth
+          K, M, N, P (the most common jury), bonus, timeout, shortlist, median fee -> k_commit_poll ... oracle_fee_eth
           block time                                              -> block_time_s
 
-    WHERE THE DATA COMES FROM
-      Aggregator events: RequestAIEvaluation, OracleSelected, CommitReceived, CommitPhaseComplete,
-      NewOracleResponseRecorded, FulfillAIEvaluation, EvaluationTimedOut, EvaluationFailed.
+    WHERE THE DATA COMES FROM  (a v2 ReputationAggregator; for v1 use the aggregator-v0.1.0 tag)
+      Aggregator events: RequestAIEvaluation, JuryDrawn, CommitReceived, CommitPhaseComplete,
+      RevealReceived, FulfillAIEvaluation, EvaluationFailed. Who sat in each slot, and what each
+      seat did, is read from getSlot (v2 has no OracleSelected event); the jury from getJury, since
+      every request carries its own.
       Reveal SCORES are not in any event: they are decoded from the arbiter's operator transaction
       (ArbiterOperator.fulfillOracleRequestV -> data = abi(bytes32 requestId, uint256[] scores,
       string cid)), the same way reveal-forensics.js does it.
-      Registry: ReputationKeeper.registeredOracles / getOracleInfo / getOracleClasses.
+      Registry: the keeper's ArbiterRegistered events, then getArbiter / arbiterClasses per key.
 
     COMMANDS
       1) collect  - scan a block range and save raw rounds + registry snapshot to a JSON file
          HARDHAT_NETWORK=base node scripts/arbiter-stats.js collect \
-             --aggregator 0xd8F38bCBEE43bE3bd31655a563f20c9B3e67142a --days 30 --out arbiter-data.json
+             --aggregator 0x<v2 aggregator> --days 30 --out arbiter-data.json
+         (--aggregator defaults to AGGREGATOR_ADDRESS, else the deployment record of the network)
 
       2) poll     - submit the same evaluation(s) repeatedly so arbiters score identical inputs
                     several times (needed to separate noise from interaction). SPENDS ETH:
-                    each request escrows maxTotalFee; the requester is charged the base fee of
-                    every polled arbiter plus bonuses, and the remainder is credited back
-                    (ethOwed, reused by later requests via fund-from-credit; withdraw with
-                    withdrawEth). Dry-run unless --yes.
+                    each request escrows maxTotalFee for its jury; the requester is charged the
+                    base fee of every drawn arbiter plus bonuses, and the remainder is credited
+                    back (ethOwed, reused by later requests; withdraw with withdrawEth). Each
+                    round is driven to its end (drawJury, promote) before the next is sent.
+                    Dry-run unless --yes.
          HARDHAT_NETWORK=base node scripts/arbiter-stats.js poll \
-             --aggregator 0xd8F3... --cid QmA... --cid QmB... --rounds 20 --class 128 --yes
+             --cid QmA... --cid QmB... --rounds 20 --class 128 --jury small --yes
          Then run `collect` over the blocks covering the poll (it prints the range).
 
       3) analyze  - fit the model and print recommendations; --params-out writes JSON that
@@ -53,9 +57,13 @@
              --true <mu of the submission you care about> --threshold <its threshold>
 
     CAVEATS (also printed by analyze)
-      - Only valid reveals that landed BEFORE finalization are on-chain (later ones revert), so
-        reveal data favors fast arbiters and reveal latency is right-censored (biased low).
-        Commit latency is censored the same way once a round completes.
+      - K, M, N, P and the timeout reported are those of the most common jury in the data; the
+        latency and no-show figures pool every jury size collected.
+      - v2 accepts a reveal that lands after the round's result, so reveal scores and latencies
+        are no longer cut off at finalization; they still stop at the round's deadline. Commit
+        latency is measured from the draw and is censored once the commit phase closes.
+      - The selection weights printed are the keeper's reputation factor (1000..2000) only: the
+        fee boost depends on each request's base cost and scaling factor.
       - Any colluding / faulty arbiters in the data are treated as honest and inflate the spreads.
       - The score is taken as 100 * v[outcome-index] / sum(v). BountyEscrow's "accept" is index 1.
       - Leans are identified relative to the arbiter-average; with few observations per arbiter
@@ -72,61 +80,57 @@ const {
   sleep, lc, jsonSafe, pMap, withRetry, getLogsChunked, makeTimestamper, resolveRange,
   decodeOperatorFulfill, mean, variance, quantile, fmt: f,
 } = require("./lib/chain-stats-utils");
+const OPS = require("./lib/v2-ops");
+const V2R = require("./lib/v2-reveal");
 
 /* ───────────────────────────── collect ───────────────────────────── */
-async function collect(argv) {
-  const provider = ethers.provider;
-  const aggAbi = (await hre.artifacts.readArtifact("ReputationAggregator")).abi;
-  const keeperAbi = require("./lib/keeperAbi").keeperAbi(hre)   // with the lens's views;
-  const agg = new ethers.Contract(argv.aggregator, aggAbi, provider);
+const FAILED_PHASE = { 1: "draw", 2: "beacon", 3: "commit", 4: "promote", 5: "reveal" };
 
-  // ---- aggregator config ----
-  const cfg = {};
-  for (const [k, fn] of Object.entries({
-    k: "commitOraclesToPoll", m: "oraclesToPoll", n: "requiredResponses", p: "clusterSize",
-    bonus: "bonusMultiplier", timeout: "responseTimeoutSeconds", maxOracleFee: "maxOracleFee",
-    keeper: "reputationKeeper",
-  })) {
-    try { cfg[k] = (await agg[fn]()).toString(); } catch { cfg[k] = null; }
-  }
-  console.log("aggregator config:", cfg);
+/**
+ * Scan a v2 aggregator's history into the data object `collect` writes ({meta, config, juries,
+ * registry, rounds}). opts: { provider, agg, keeper, registryFromBlock, fromBlock, toBlock, days,
+ * chunk, concurrency, network, log }.
+ */
+async function collectData(opts) {
+  const { provider, agg, keeper } = opts;
+  const log = opts.log || console.log;
+  const chunk = opts.chunk ?? 10000, conc = opts.concurrency ?? 6;
+  const aggAddr = await agg.getAddress();
 
-  // ---- keeper registry snapshot ----
-  const registry = [];
-  const keeperCfg = {};
-  if (cfg.keeper) {
-    const keeper = new ethers.Contract(cfg.keeper, keeperAbi, provider);
-    for (const fn of ["minScoreForSelection", "maxScoreForSelection", "shortlistSize"]) {
-      try { keeperCfg[fn] = (await keeper[fn]()).toString(); } catch { keeperCfg[fn] = null; }
-    }
-    const count = Number(await keeper.getRegisteredOraclesCount());
-    console.log(`keeper ${cfg.keeper}: ${count} registered arbiter identities`);
-    const rows = await pMap([...Array(count).keys()], async (i) => withRetry(async () => {
-      const id = await keeper.registeredOracles(i);
-      const classes = (await keeper.getOracleClasses(i)).map((c) => c.toString());
-      const info = await keeper.getOracleInfo(id.oracle, id.jobId);
-      return {
-        oracle: id.oracle, jobId: id.jobId, classes,
-        active: info.isActive, quality: info.qualityScore.toString(), timeliness: info.timelinessScore.toString(),
-        callCount: info.callCount.toString(), fee: info.fee.toString(), blocked: info.blocked,
-        lockedUntil: info.lockedUntil.toString(),
-      };
-    }), argv.concurrency);
-    registry.push(...rows);
+  // ---- aggregator and keeper settings (the jury is each request's: see `juries` below) ----
+  const cfg = { keeper: await keeper.getAddress() };
+  for (const [k, fn] of Object.entries({ bonus: "bonusMultiplier", maxOracleFee: "maxOracleFee", tPlus: "tPlus", revealWindow: "revealWindow" })) {
+    cfg[k] = (await agg[fn]()).toString();
   }
+  const pts = await keeper.points();
+  cfg.shortlistSize = (await keeper.shortlistSize()).toString();
+  cfg.pointsStart = pts.start.toString();
+  cfg.pointsCap = pts.cap.toString();
+
+  // ---- keeper registry snapshot (v2 has no list to read: the ArbiterRegistered events) ----
+  const now = (await provider.getBlock("latest")).timestamp;
+  const entries = await OPS.arbiterKeys(keeper, provider, opts.registryFromBlock ?? 0, chunk);
+  const registry = await pMap(entries, (e) => withRetry(async () => {
+    const a = await OPS.readArbiter(keeper, e, now);
+    return {
+      oracle: a.oracle, jobId: a.jobId, key: a.key, classes: a.classes, status: a.status,
+      active: a.status === "active", quality: String(a.quality), timeliness: String(a.timeliness),
+      offenses: a.offenses, fee: a.fee.toString(), blocked: a.status === "blocked", lockedUntil: String(a.blockedUntil),
+    };
+  }), conc);
+  log(`keeper ${cfg.keeper}: ${registry.length} arbiters ever registered, ${registry.filter((o) => o.active).length} active`);
 
   // ---- block range ----
-  const { from, to } = await resolveRange(provider,
-    { fromBlock: argv["from-block"], toBlock: argv["to-block"], days: argv.days });
+  const { from, to } = await resolveRange(provider, { fromBlock: opts.fromBlock, toBlock: opts.toBlock, days: opts.days ?? 30 });
   const T = await makeTimestamper(provider, from, to);
-  console.log(`scanning blocks ${from}..${to} (block time ${T.blockTime}s${T.exact ? ", exact" : ""})`);
+  log(`scanning blocks ${from}..${to} (block time ${T.blockTime}s${T.exact ? ", exact" : ""})`);
 
   // ---- logs ----
-  const names = ["RequestAIEvaluation", "OracleSelected", "CommitReceived", "CommitPhaseComplete",
-    "NewOracleResponseRecorded", "FulfillAIEvaluation", "EvaluationTimedOut", "EvaluationFailed"];
+  const names = ["RequestAIEvaluation", "JuryDrawn", "CommitReceived", "CommitPhaseComplete",
+    "RevealReceived", "FulfillAIEvaluation", "EvaluationFailed"];
   const topics = names.map((n) => agg.interface.getEvent(n).topicHash);
-  const raw = await getLogsChunked(provider, { address: argv.aggregator, topics: [topics] }, from, to, argv.chunk);
-  console.log(`${raw.length} aggregator logs`);
+  const raw = await getLogsChunked(provider, { address: aggAddr, topics: [topics] }, from, to, chunk);
+  log(`${raw.length} aggregator logs`);
 
   const rounds = new Map();
   const R = (id) => {
@@ -134,43 +138,65 @@ async function collect(argv) {
     if (!rounds.has(id)) rounds.set(id, { aggId: id, selected: [], commits: [], reveals: [] });
     return rounds.get(id);
   };
-  const revealJobs = [];
-  for (const log of raw) {
-    const ev = agg.interface.parseLog(log);
+  for (const l of raw) {
+    const ev = agg.interface.parseLog(l);
     if (!ev) continue;
-    const a = ev.args, blk = log.blockNumber;
+    const a = ev.args, blk = l.blockNumber;
     switch (ev.name) {
       case "RequestAIEvaluation":
-        Object.assign(R(a.aggRequestId), { cids: [...a.cids], reqBlock: blk, reqTx: log.transactionHash });
+        Object.assign(R(a.aggRequestId), { cids: [...a.cids], reqBlock: blk, reqTx: l.transactionHash });
         break;
-      case "OracleSelected":
-        R(a.aggRequestId).selected.push({ slot: Number(a.pollIndex), oracle: a.oracle, jobId: a.jobId });
+      case "JuryDrawn":
+        R(a.aggRequestId).drawBlock = blk;
         break;
       case "CommitReceived":
-        R(a.aggRequestId).commits.push({ slot: Number(a.pollIndex), operator: a.operator, block: blk });
+        R(a.aggRequestId).commits.push({ slot: Number(a.pollIndex), block: blk });
         break;
       case "CommitPhaseComplete":
         R(a.aggRequestId).commitPhaseBlock = blk;
         break;
-      case "NewOracleResponseRecorded": {
-        const rv = { slot: Number(a.pollIndex), operator: a.operator, requestId: a.requestId, block: blk, tx: log.transactionHash };
-        R(a.aggRequestId).reveals.push(rv);
-        revealJobs.push(rv);
+      case "RevealReceived":
+        // `late`: it arrived after the round's result. v2 accepts and classes it (qcode) all the same.
+        R(a.aggRequestId).reveals.push({ slot: Number(a.pollIndex), block: blk, tx: l.transactionHash, late: a.late, qcode: Number(a.qcode) });
         break;
-      }
       case "FulfillAIEvaluation":
         R(a.aggRequestId).fulfilled = { block: blk, aggregated: a.aggregated.map((x) => x.toString()) };
         break;
-      case "EvaluationTimedOut":
-        R(a.aggRequestId).timedOut = true;
-        break;
       case "EvaluationFailed":
-        R(a.aggRequestId).failedPhase = a.phase;
+        // the phase it failed in; a round that ran out of time in its commit, promotion or reveal
+        // phase is `timedOut`, as v1's EvaluationTimedOut marked it
+        R(a.aggRequestId).failedPhase = FAILED_PHASE[Number(a.phase)] || String(a.phase);
+        R(a.aggRequestId).timedOut = Number(a.phase) >= 3;
         break;
     }
   }
 
-  // ---- decode reveal scores from the operator transactions ----
+  // ---- each round's jury and slots (who was drawn, and what each seat did) ----
+  const kept = [...rounds.values()].filter((r) => r.reqBlock != null);   // requested inside the range
+  const jobs = new Map();
+  const jobOf = async (key) => {
+    if (!jobs.has(key)) jobs.set(key, (await withRetry(() => keeper.oracleJob(key)))[1]);
+    return jobs.get(key);
+  };
+  await pMap(kept, async (r) => {
+    const j = await withRetry(() => agg.getJury(r.aggId));
+    r.jury = { K: Number(j.K), M: Number(j.M), N: Number(j.N), P: Number(j.P), timeout: Number(j.timeout) };
+    for (let i = 0; i < r.jury.K; i++) {
+      const s = await withRetry(() => agg.getSlot(r.aggId, i));
+      const flags = Number(s.flags);
+      if (!(flags & 1)) continue;                                          // never dispatched (skipped, or not drawn)
+      r.selected.push({ slot: i, oracle: s.oracle, jobId: await jobOf(s.key), key: s.key, flags });
+    }
+    const op = new Map(r.selected.map((s) => [s.slot, s.oracle]));
+    for (const c of r.commits) c.operator = op.get(c.slot);
+    for (const v of r.reveals) {
+      v.operator = op.get(v.slot);
+      v.requestId = V2R.requestIdFor(aggAddr, V2R.roundIdOf(r.aggId), v.slot, true);
+    }
+  }, conc);
+
+  // ---- reveal scores are in no event: decode them from the operator's fulfil transaction ----
+  const revealJobs = kept.flatMap((r) => r.reveals);
   let decoded = 0;
   await pMap(revealJobs, async (rv) => {
     try {
@@ -181,75 +207,91 @@ async function collect(argv) {
     } catch (e) {
       rv.decodeError = String(e.shortMessage || e.message).slice(0, 120);
     }
-  }, argv.concurrency);
-  console.log(`decoded ${decoded}/${revealJobs.length} reveal score vectors`);
+  }, conc);
+  log(`decoded ${decoded}/${revealJobs.length} reveal score vectors`);
 
-  // ---- timestamps; keep only rounds whose request is inside the range ----
-  const out = [];
-  for (const r of rounds.values()) {
-    if (r.reqBlock == null) continue;
+  // ---- timestamps ----
+  for (const r of kept) {
     r.reqTs = await T.ts(r.reqBlock);
+    if (r.drawBlock != null) r.drawTs = await T.ts(r.drawBlock);
     for (const c of r.commits) c.ts = await T.ts(c.block);
     for (const v of r.reveals) v.ts = await T.ts(v.block);
     if (r.commitPhaseBlock != null) r.commitPhaseTs = await T.ts(r.commitPhaseBlock);
     if (r.fulfilled) r.fulfilled.ts = await T.ts(r.fulfilled.block);
-    out.push(r);
   }
-  const data = {
-    meta: { network: hre.network.name, aggregator: argv.aggregator, fromBlock: from, toBlock: to,
+
+  // ---- the juries asked for; config.k/m/n/p/timeout are the most common one ----
+  const juries = {};
+  for (const r of kept) {
+    const k = `${r.jury.K}/${r.jury.M}/${r.jury.N}/${r.jury.P}/${r.jury.timeout}`;
+    juries[k] = (juries[k] || 0) + 1;
+  }
+  const modal = Object.entries(juries).sort((x, y) => y[1] - x[1])[0];
+  const [k, m, n, p, timeout] = (modal ? modal[0] : "6/5/4/3/900").split("/");
+  Object.assign(cfg, { k, m, n, p, timeout });
+  log(`juries: ${Object.entries(juries).map(([j, c]) => `${j} x${c}`).join(", ") || "none"}`);
+
+  return {
+    meta: { version: 2, network: opts.network, aggregator: aggAddr, fromBlock: from, toBlock: to,
       blockTime: T.blockTime, collectedAt: new Date().toISOString() },
-    config: { ...cfg, ...keeperCfg },
-    registry,
-    rounds: out,
+    config: cfg, juries, registry, rounds: kept,
   };
+}
+
+async function collect(argv) {
+  const env = { ...process.env, ...(argv["registry-from-block"] != null ? { FROM_BLOCK: String(argv["registry-from-block"]) } : {}) };
+  const ctx = await OPS.connect(hre, { aggregator: argv.aggregator, env });
+  const data = await collectData({
+    provider: ctx.provider, agg: ctx.agg, keeper: ctx.keeper, registryFromBlock: ctx.fromBlock, network: hre.network.name,
+    fromBlock: argv["from-block"], toBlock: argv["to-block"], days: argv.days, chunk: argv.chunk, concurrency: argv.concurrency,
+  });
   fs.writeFileSync(argv.out, jsonSafe(data));
-  console.log(`wrote ${out.length} rounds to ${argv.out}`);
+  console.log(`wrote ${data.rounds.length} rounds to ${argv.out}`);
 }
 
 /* ───────────────────────────── poll ───────────────────────────── */
 async function poll(argv) {
   const [signer] = await ethers.getSigners();
   if (!signer) throw new Error("no signer configured for this network");
-  const abi = (await hre.artifacts.readArtifact("ReputationAggregator")).abi;
-  const agg = new ethers.Contract(argv.aggregator, abi, signer);
+  const ctx = await OPS.connect(hre, { signer, aggregator: argv.aggregator });
+  const { agg } = ctx;
   const cids = [].concat(argv.cid);
-  const maxFee = ethers.parseEther(String(argv["max-fee"]));
-  const required = await agg.maxTotalFee(maxFee);
+  const base = {
+    addendum: argv.addendum, alpha: argv.alpha, maxFee: ethers.parseEther(String(argv["max-fee"])),
+    minFee: ethers.parseEther(String(argv["min-fee"])), baseCost: BigInt(argv["base-cost"]), scale: argv.scaling,
+    cls: BigInt(argv.class), beacons: argv.beacons, jury: OPS.parseJury(argv.jury),
+  };
+  const j = base.jury;
+  const required = await OPS.quote(agg, { ...base, cids: [cids[0]] });
   const total = cids.length * argv.rounds;
-  const K = Number(await agg.commitOraclesToPoll());
   console.log(`signer ${signer.address}`);
-  console.log(`${total} requests (${argv.rounds} rounds x ${cids.length} CIDs), class ${argv.class}, alpha ${argv.alpha}`);
+  console.log(`${total} requests (${argv.rounds} rounds x ${cids.length} CIDs), class ${argv.class}, alpha ${argv.alpha}, ` +
+    `jury ${j.K}/${j.M}/${j.N}/${j.P}, beacons ${base.beacons ? "on" : "off"}`);
   console.log(`escrow per request ${ethers.formatEther(required)} ETH; worst-case spend ` +
     `${ethers.formatEther(required * BigInt(total))} ETH; typical spend ~K x fee + bonus per request ` +
-    `(K=${K}), the rest returns as ethOwed credit.`);
+    `(K=${j.K}), the rest returns as ethOwed credit.`);
   if (!argv.yes) { console.log("dry run: add --yes to submit"); return; }
 
-  const log = { aggregator: argv.aggregator, network: hre.network.name, cids, params: {
-    class: argv.class, alpha: argv.alpha, maxFeeEth: argv["max-fee"], baseCostWei: argv["base-cost"], scaling: argv.scaling,
+  const out = { aggregator: await agg.getAddress(), network: hre.network.name, cids, params: {
+    class: argv.class, alpha: argv.alpha, maxFeeEth: argv["max-fee"], minFeeEth: argv["min-fee"], baseCostWei: argv["base-cost"],
+    scaling: argv.scaling, jury: j, beacons: base.beacons,
   }, requests: [] };
-  const save = () => fs.writeFileSync(argv.out, jsonSafe(log));
+  const save = () => fs.writeFileSync(argv.out, jsonSafe(out));
   for (let r = 0; r < argv.rounds; r++) {
     for (const cid of cids) {
-      const credit = await agg.ethOwed(signer.address);
-      const value = required - (credit < required ? credit : required);
-      const args = [[cid], argv.addendum, argv.alpha, maxFee, BigInt(argv["base-cost"]), argv.scaling, argv.class];
-      let gasLimit;
-      try { gasLimit = ((await agg.requestAIEvaluationWithApproval.estimateGas(...args, { value })) * 150n) / 100n; }
-      catch { gasLimit = 6_000_000n; }
-      const tx = await agg.requestAIEvaluationWithApproval(...args, { value, gasLimit });
-      const rcpt = await tx.wait();
-      const ev = rcpt.logs.map((l) => { try { return agg.interface.parseLog(l); } catch { return null; } })
-        .find((e) => e && e.name === "RequestAIEvaluation");
-      const aggId = ev ? ev.args.aggRequestId : null;
-      log.requests.push({ round: r, cid, aggId, tx: tx.hash, block: rcpt.blockNumber });
+      // a v2 round needs its draw and promotion sent: each request is driven to its end before the next
+      const { aggId, tx, receipt } = await OPS.sendRequest(agg, { ...base, cids: [cid] });
+      const res = (await OPS.driveRounds(ctx, [{ aggId, fromBlock: receipt.blockNumber }], { log: () => {} })).get(aggId);
+      out.requests.push({ round: r, cid, aggId, tx: tx.hash, block: receipt.blockNumber, ok: res.ok, phase: res.phase });
       save();
-      console.log(`round ${r + 1}/${argv.rounds} ${cid.slice(0, 12)}... aggId ${aggId} block ${rcpt.blockNumber}`);
+      console.log(`round ${r + 1}/${argv.rounds} ${cid.slice(0, 12)}... round ${BigInt(aggId)} block ${receipt.blockNumber}: ` +
+        (res.ok ? `result after ${res.seconds} s` : OPS.phaseName(res.phase)));
       await sleep(argv["interval-s"] * 1000);
     }
   }
-  const blocks = log.requests.map((q) => q.block);
-  console.log(`done. Wait > ${Number(await agg.responseTimeoutSeconds())}s, then:\n  node scripts/arbiter-stats.js collect ` +
-    `--aggregator ${argv.aggregator} --from-block ${Math.min(...blocks)} --to-block <current> --out poll-data.json`);
+  const blocks = out.requests.map((q) => q.block);
+  console.log(`done. Then:\n  node scripts/arbiter-stats.js collect ` +
+    `--aggregator ${out.aggregator} --from-block ${Math.min(...blocks)} --out poll-data.json`);
 }
 
 /* ───────────────────────────── analyze ───────────────────────────── */
@@ -259,7 +301,11 @@ function fitLognormal(xs) {
 }
 
 function analyze(argv) {
-  const data = JSON.parse(fs.readFileSync(argv.data, "utf8"));
+  const log = argv.log || console.log;
+  const data = argv.dataObject || JSON.parse(fs.readFileSync(argv.data, "utf8"));
+  if (data.meta.version !== 2) {
+    throw new Error("This file was collected from a v1 aggregator: analyze it with scripts/arbiter-stats.js from the aggregator-v0.1.0 tag");
+  }
   let rounds = data.rounds;
   if (argv["only-poll"]) {
     const ids = new Set([].concat(argv["only-poll"]).flatMap((p) => JSON.parse(fs.readFileSync(p, "utf8")).requests.map((q) => lc(q.aggId))));
@@ -269,7 +315,7 @@ function analyze(argv) {
   const idx = argv["outcome-index"];
   const blockTime = data.meta.blockTime || 2;
   const notes = [];
-  console.log(`\n${rounds.length} rounds from ${data.meta.network} blocks ${data.meta.fromBlock}..${data.meta.toBlock}`);
+  log(`\n${rounds.length} rounds from ${data.meta.network} blocks ${data.meta.fromBlock}..${data.meta.toBlock}`);
 
   // ---------- observations ----------
   const obs = []; // {j, s, y}
@@ -287,7 +333,7 @@ function analyze(argv) {
   }
   if (skipped) notes.push(`${skipped} reveals skipped (undecoded or vector too short for --outcome-index ${idx})`);
   const J = [...new Set(obs.map((o) => o.j))], S = [...new Set(obs.map((o) => o.s))];
-  console.log(`${obs.length} scored reveals, ${J.length} arbiters, ${S.length} distinct submissions`);
+  log(`${obs.length} scored reveals, ${J.length} arbiters, ${S.length} distinct submissions`);
 
   // ---------- additive fit: y = mu_s + b_j + resid  (b centered: arbiter-average lean = 0) ----------
   const mu = Object.fromEntries(S.map((s) => [s, 0]));
@@ -365,19 +411,19 @@ function analyze(argv) {
   if (!haveRep) notes.push(`only ${repDof} replicate degrees of freedom (< ${argv["min-rep-dof"]}): sigma_within uses the ` +
     `additive-model residual, which also contains the arbiter x submission interaction. Run 'poll' to separate them.`);
 
-  console.log("\nSCORE MODEL  (score = 100 * v[outcome] / sum(v); points on 0..100)");
-  console.log(`  residual sd (noise + interaction)      ${f(Math.sqrt(sResid2))}   dof ${dof}`);
-  console.log(`  replicate sd (pure run-to-run noise)    ${f(Math.sqrt(sRep2))}   dof ${repDof}`);
-  console.log(`  interaction sd (lean varies by subm.)   ${f(Math.sqrt(sInt2))}`);
-  console.log(`  persistent lean sd                      ${f(Math.sqrt(sBetween2))}   from ${Jw.length} arbiters with >= ${minObs} reveals`);
+  log("\nSCORE MODEL  (score = 100 * v[outcome] / sum(v); points on 0..100)");
+  log(`  residual sd (noise + interaction)      ${f(Math.sqrt(sResid2))}   dof ${dof}`);
+  log(`  replicate sd (pure run-to-run noise)    ${f(Math.sqrt(sRep2))}   dof ${repDof}`);
+  log(`  interaction sd (lean varies by subm.)   ${f(Math.sqrt(sInt2))}`);
+  log(`  persistent lean sd                      ${f(Math.sqrt(sBetween2))}   from ${Jw.length} arbiters with >= ${minObs} reveals`);
 
-  console.log("\nSUBMISSIONS  (mu = nominal value -> use as --true when analysing that submission)");
+  log("\nSUBMISSIONS  (mu = nominal value -> use as --true when analysing that submission)");
   for (const s of [...S].sort((x, y) => nS[y] - nS[x]).slice(0, argv.top)) {
-    console.log(`  mu ${f(mu[s], 1).padStart(6)}   n ${String(nS[s]).padStart(4)}   ${s.length > 70 ? s.slice(0, 67) + "..." : s}`);
+    log(`  mu ${f(mu[s], 1).padStart(6)}   n ${String(nS[s]).padStart(4)}   ${s.length > 70 ? s.slice(0, 67) + "..." : s}`);
   }
-  console.log("\nARBITERS  (lean b_j relative to arbiter average; se = error vs the persistent lean)");
+  log("\nARBITERS  (lean b_j relative to arbiter average; se = error vs the persistent lean)");
   for (const j of [...J].sort((x, y) => b[y] - b[x]).slice(0, argv.top)) {
-    console.log(`  lean ${f(b[j], 1).padStart(6)}  se ${f(Math.sqrt(seB2(j)), 1).padStart(5)}  n ${String(nJ[j]).padStart(4)}  ${j}`);
+    log(`  lean ${f(b[j], 1).padStart(6)}  se ${f(Math.sqrt(seB2(j)), 1).padStart(5)}  n ${String(nJ[j]).padStart(4)}  ${j}`);
   }
 
   // ---------- latency and no-shows ----------
@@ -385,7 +431,9 @@ function analyze(argv) {
   let polledTO = 0, committedTO = 0, revReqTO = 0, revealedTO = 0, polledAll = 0, committedAll = 0;
   for (const r of rounds) {
     const committed = new Set(r.commits.map((c) => c.slot));
-    for (const c of r.commits) commitD.push(Math.max(c.ts - r.reqTs, blockTime / 2));
+    // a v2 arbiter is asked at the draw, not at the request
+    const asked0 = r.drawTs ?? r.reqTs;
+    for (const c of r.commits) commitD.push(Math.max(c.ts - asked0, blockTime / 2));
     if (r.commitPhaseTs != null) for (const v of r.reveals) revealD.push(Math.max(v.ts - r.commitPhaseTs, blockTime / 2));
     polledAll += r.selected.length;
     committedAll += r.selected.filter((x) => committed.has(x.slot)).length;
@@ -395,7 +443,7 @@ function analyze(argv) {
     }
     if (r.timedOut && r.failedPhase === "reveal") {
       const revealed = new Set(r.reveals.map((v) => v.slot));
-      const asked = r.commits.filter((c) => r.commitPhaseTs == null || c.ts <= r.commitPhaseTs).map((c) => c.slot);
+      const asked = r.selected.filter((x) => x.flags & 4).map((x) => x.slot);          // the promoted seats
       revReqTO += asked.length;
       revealedTO += asked.filter((s) => revealed.has(s)).length;
     }
@@ -410,28 +458,27 @@ function analyze(argv) {
     commitTimeout: rounds.filter((r) => r.failedPhase === "commit").length,
     revealTimeout: rounds.filter((r) => r.failedPhase === "reveal").length,
   };
-  console.log("\nRACE");
-  console.log(`  rounds: ${outcomes.finalized} finalized, ${outcomes.commitTimeout} commit timeouts, ${outcomes.revealTimeout} reveal timeouts`);
-  console.log(`  commit delay: median ${f(cfit.median, 1)}s, log-sd ${f(cfit.sigma)}  (n ${cfit.n}; censored once a round completes)`);
-  console.log(`  reveal delay: median ${f(rfit.median, 1)}s, log-sd ${f(rfit.sigma)}  (n ${rfit.n}; only pre-finalize reveals, biased low)`);
-  console.log(`  no-show: commit ${f(100 * noShowCommitTO, 1)}% in ${polledTO} slots of commit-timeout rounds; ` +
+  log("\nRACE");
+  log(`  rounds: ${outcomes.finalized} finalized, ${outcomes.commitTimeout} commit timeouts, ${outcomes.revealTimeout} reveal timeouts`);
+  log(`  commit delay from the draw: median ${f(cfit.median, 1)}s, log-sd ${f(cfit.sigma)}  (n ${cfit.n}; censored once the commit phase closes)`);
+  log(`  reveal delay from promotion: median ${f(rfit.median, 1)}s, log-sd ${f(rfit.sigma)}  (n ${rfit.n}; reveals after the result included)`);
+  log(`  no-show: commit ${f(100 * noShowCommitTO, 1)}% in ${polledTO} slots of commit-timeout rounds; ` +
     `reveal ${f(100 * noShowRevealTO, 1)}% in reveal-timeout rounds; uncommitted overall ${f(100 * noShowUpper, 1)}% (upper bound)`);
 
   // ---------- pool / selection weights ----------
-  const now = Math.floor(Date.now() / 1000);
-  const minS = Number(cfg.minScoreForSelection ?? 60), maxS = Number(cfg.maxScoreForSelection ?? 6000);
+    const cap = Number(cfg.pointsCap ?? 1000);
   const feeCap = argv["max-fee"] != null ? ethers.parseEther(String(argv["max-fee"])) : BigInt(cfg.maxOracleFee ?? 0);
-  const elig = data.registry.filter((o) => o.active && !(o.blocked && Number(o.lockedUntil) > now) &&
-    BigInt(o.fee) <= feeCap && o.classes.includes(String(argv.class)));
+  const elig = data.registry.filter((o) => o.active && BigInt(o.fee) <= feeCap && o.classes.includes(String(argv.class)));
   const alpha = argv.alpha;
-  const weights = elig.map((o) => Math.min(maxS, Math.max(minS,
-    ((1000 - alpha) * Number(o.quality) + alpha * Number(o.timeliness)) / 1000)));
+  // ReputationKeeper._weight's reputation factor: 1000 + rep x 1000 / cap, so 1000..2000. Its second
+  // factor, the fee boost (1 to the request's scaling factor), depends on the request and is left out.
+  const weights = elig.map((o) => 1000 + (((1000 - alpha) * Number(o.quality) + alpha * Number(o.timeliness)) / 1000) * 1000 / cap);
   const fees = elig.map((o) => Number(ethers.formatEther(o.fee)));
-  console.log(`\nPOOL  class ${argv.class}, alpha ${alpha}, fee <= ${ethers.formatEther(feeCap)} ETH`);
-  console.log(`  eligible arbiters ${elig.length} of ${data.registry.length} registered`);
-  console.log(`  selection weight min ${f(Math.min(...weights), 0)} p10 ${f(quantile(weights, 0.1), 0)} median ` +
-    `${f(quantile(weights, 0.5), 0)} p90 ${f(quantile(weights, 0.9), 0)} max ${f(Math.max(...weights), 0)} (clamp ${minS}..${maxS})`);
-  console.log(`  fee median ${f(quantile(fees, 0.5), 6)} ETH`);
+  log(`\nPOOL  class ${argv.class}, alpha ${alpha}, fee <= ${ethers.formatEther(feeCap)} ETH`);
+  log(`  eligible arbiters ${elig.length} of ${data.registry.length} registered`);
+  log(`  selection weight min ${f(Math.min(...weights), 0)} p10 ${f(quantile(weights, 0.1), 0)} median ` +
+    `${f(quantile(weights, 0.5), 0)} p90 ${f(quantile(weights, 0.9), 0)} max ${f(Math.max(...weights), 0)} (1000..2000 by rule; the fee boost is not included)`);
+  log(`  fee median ${f(quantile(fees, 0.5), 6)} ETH`);
   if (weights.length && quantile(weights, 0.9) - quantile(weights, 0.1) < 0.2 * (Math.max(...weights) - Math.min(...weights)))
     notes.push("selection weights are concentrated; the risk model's uniform [min,max] weight draw is a poor fit");
 
@@ -451,12 +498,12 @@ function analyze(argv) {
   };
   for (const k of Object.keys(params)) if (params[k] === undefined || !Number.isFinite(params[k])) delete params[k];
 
-  console.log("\nRECOMMENDED Params (selection_randomness_risk.py)");
-  for (const [k, v] of Object.entries(params)) console.log(`  ${k.padEnd(26)} ${typeof v === "number" ? +v.toFixed(6) : v}`);
-  console.log("  sigma_between here = sqrt(persistent lean^2 + interaction^2): the lean that applies to ONE submission.");
-  console.log("  sigma_estimate     = sqrt(interaction^2 + typical se^2): error predicting that lean from history.");
-  console.log("  Set --true from the SUBMISSIONS table (mu) and --threshold from the integration; they are per decision.");
-  if (notes.length) { console.log("\nNOTES"); for (const n of notes) console.log(`  - ${n}`); }
+  log("\nRECOMMENDED Params (selection_randomness_risk.py)");
+  for (const [k, v] of Object.entries(params)) log(`  ${k.padEnd(26)} ${typeof v === "number" ? +v.toFixed(6) : v}`);
+  log("  sigma_between here = sqrt(persistent lean^2 + interaction^2): the lean that applies to ONE submission.");
+  log("  sigma_estimate     = sqrt(interaction^2 + typical se^2): error predicting that lean from history.");
+  log("  Set --true from the SUBMISSIONS table (mu) and --threshold from the integration; they are per decision.");
+  if (notes.length) { log("\nNOTES"); for (const n of notes) log(`  - ${n}`); }
 
   if (argv["params-out"]) {
     fs.writeFileSync(argv["params-out"], jsonSafe({
@@ -469,32 +516,37 @@ function analyze(argv) {
         persistent_lean_sd: Math.sqrt(sBetween2), replicate_dof: repDof, outcomes },
       _notes: notes,
     }));
-    console.log(`\nwrote ${argv["params-out"]}`);
+    log(`\nwrote ${argv["params-out"]}`);
   }
+  return { params, outcomes, notes, observations: obs.length, arbiters: J.length, submissions: S.length };
 }
 
 /* ───────────────────────────── CLI ───────────────────────────── */
-yargs(hideBin(process.argv))
+if (require.main === module) yargs(hideBin(process.argv))
   .command("collect", "scan aggregator history into a JSON file", (y) => y
-    .option("aggregator", { type: "string", demandOption: true })
+    .option("aggregator", { type: "string", desc: "v2 ReputationAggregator (default: AGGREGATOR_ADDRESS, else the deployment record)" })
     .option("from-block", { type: "number" })
     .option("to-block", { type: "number" })
     .option("days", { type: "number", default: 30, desc: "lookback if --from-block is not given" })
-    .option("chunk", { type: "number", default: 5000, desc: "initial getLogs block span" })
+    .option("registry-from-block", { type: "number", desc: "where to start reading registrations (default: the keeper's deployment block if recorded, else 0)" })
+    .option("chunk", { type: "number", default: 10000, desc: "initial getLogs block span" })
     .option("concurrency", { type: "number", default: 6 })
     .option("out", { type: "string", default: "arbiter-data.json" }),
   (a) => collect(a).catch((e) => { console.error(e); process.exit(1); }))
   .command("poll", "submit repeated identical evaluations (spends ETH)", (y) => y
-    .option("aggregator", { type: "string", demandOption: true })
+    .option("aggregator", { type: "string", desc: "v2 ReputationAggregator (default: AGGREGATOR_ADDRESS, else the deployment record)" })
     .option("cid", { type: "string", demandOption: true, desc: "evaluation CID; repeat for several submissions" })
     .option("rounds", { type: "number", default: 10, desc: "requests per CID" })
     .option("class", { type: "number", default: 128 })
+    .option("jury", { type: "string", default: "small", desc: "small | medium | large | jumbo | K/M/N/P[/timeout]" })
+    .option("beacons", { type: "boolean", default: false, desc: "draw the jury with beacons" })
     .option("alpha", { type: "number", default: 500 })
     .option("max-fee", { type: "string", default: "0.00015", desc: "per-arbiter fee ceiling, ETH" })
+    .option("min-fee", { type: "string", default: "0", desc: "fee floor, ETH" })
     .option("base-cost", { type: "string", default: "8000000000", desc: "estimated base cost, wei" })
     .option("scaling", { type: "number", default: 5 })
     .option("addendum", { type: "string", default: "" })
-    .option("interval-s", { type: "number", default: 10, desc: "pause between requests" })
+    .option("interval-s", { type: "number", default: 0, desc: "pause after each round, before the next request" })
     .option("out", { type: "string", default: "poll.json" })
     .option("yes", { type: "boolean", default: false, desc: "actually submit (otherwise dry run)" }),
   (a) => poll(a).catch((e) => { console.error(e); process.exit(1); }))
@@ -513,3 +565,5 @@ yargs(hideBin(process.argv))
   .demandCommand(1)
   .strict()
   .parse();
+
+module.exports = { collectData, analyze };

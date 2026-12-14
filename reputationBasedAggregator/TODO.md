@@ -112,8 +112,8 @@ v2 is a breaking redeploy, so changes to the request or the wire format cost lea
   (request, `drawJury` at B+2, `promote`, result).
 - **Ops scripts.** Ported 2026-12-14: the scripts the shell wrappers run, `size-contracts.sh`,
   `verify.sh` and `test.sh` (`MIGRATION.md` table; `test/scripts.ops.test.js`); the v1-only wrappers
-  are removed. Still v1: the `-cl` variants, `arbiter-stats.js`, `configure-contracts.js` and
-  `estimate-deploy-cost.js`.
+  are removed; the `-cl` variants, `arbiter-stats.js` and `estimate-deploy-cost.js` followed.
+  No script in `scripts/` calls v1 any more.
 
 ### Server: Ubuntu 26.04 LTS upgrade, done 2026-11-22 (updated 2026-11-23)
 The droplet (134.199.203.20) ran Ubuntu 25.04, which had no security updates after 2026-01-19. That was

@@ -317,8 +317,11 @@ The scripts in `reputationBasedAggregator/scripts/` that the shell wrappers run 
 | `monitor.sh` | Parameters and wiring of the three contracts, the arbiters by status, each class's list |
 | `oracle-poller.sh` | Every arbiter: status, scores, fee, stake and health call |
 | `register-oracle.sh` | `registerArbiter` for `ORACLE_ADDR` and `JOB_IDS` (`CLASSES`, `FEE`, `CHAIN_HEADS`) |
-| `unregister-oracle.sh` | `requestExit`, then `completeExit` after 2 days; reports only, unless `SEND=1` |
+| `unregister-oracle.sh` | `requestExit`, then `completeExit` after 2 days, for arbiters named by `KEYS`, `ORACLE_ADDR` and `JOB_IDS`, or `CLASS`; reports only, unless `SEND=1` |
 | `verify.sh` | Verifies all six contracts on the block explorer from the deployment records |
 | `size-contracts.sh` | Each contract's size against the 24,576-byte limit |
 | `test.sh` | The test suite, on the in-process network |
+| `flatten.sh` | One flattened source file per contract, in `flat/` |
 | `deploy.sh` | Runs `deploy/` |
+
+`monitor-contracts-cl.js`, `oracle-poller-cl.js`, `register-oracle-cl.js` and `unregister-oracle-cl.js` are the same four scripts with command-line flags (`--aggregator`, `--oracle`, `--jobids`, `--classes`, `--class`, `--send`). `arbiter-stats.js` collects a v2 aggregator's rounds and fits the score and latency model that `selection_randomness_risk.py` takes; `estimate-deploy-cost.js` prices the six contracts of a deployment.

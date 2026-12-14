@@ -1,140 +1,47 @@
 #!/usr/bin/env node
-/*
-  scripts/unregister-oracle-cl.js – Hardhat + ethers
+/*  scripts/unregister-oracle-cl.js
+    unregister-oracle.js with command-line flags: requestExit, then (after the unbonding period,
+    2 days by default) completeExit, for the arbiters named. For each it sends whichever is due, so
+    run it once, then again after the unbonding period. The caller must be the operator's owner()
+    or the keeper's owner. Reports only, unless --send.
 
-  Removes an oracle from a ReputationKeeper even when the --oracle address
-  is just the Chainlink node’s EOA (i.e. no byte-code, no owner()).
+      HARDHAT_NETWORK=base_sepolia node scripts/unregister-oracle-cl.js \
+          --aggregator 0x… --oracle 0x… --jobids 38f19572c51041baa5f2dea284614590 --send
+      HARDHAT_NETWORK=base_sepolia node scripts/unregister-oracle-cl.js --aggregator 0x… --class 4040
 
-  Example:
-
-HARDHAT_NETWORK=base_sepolia \
-node scripts/unregister-oracle-cl.js \
-  --aggregator 0x262f48f06DEf1FE49e0568dB4234a3478A191cFd \
-  --oracle     0x00A08b75178de0e0d7FF13Fdd4ef925AC3572503 \
-  --jobids     "38f19572c51041baa5f2dea284614590" \
-               "39515f75ac2947beb7f2eeae4d8eaf3e"
+      -a, --aggregator   ReputationAggregator address (default: AGGREGATOR_ADDRESS, else the record)
+      -o, --oracle       the operator contract (with --jobids, or to narrow --class)
+      -j, --jobids       Chainlink job ids of that operator
+      -k, --keys         the arbiters' keeper keys instead
+      -c, --class        every registered arbiter of this class (of --oracle only, if given)
+      --send             send the transactions (default: report only)
+      --from-block       where the scan for registrations starts (with --class)
 */
-
 require("dotenv").config();
-const hre   = require("hardhat");
-const { ethers } = hre;
+const hre = require("hardhat");
 const yargs = require("yargs/yargs");
 const { hideBin } = require("yargs/helpers");
+const V2 = require("./lib/v2-ops");
+const { unregisterArbiters, resolveKeys } = require("./unregister-oracle");
 
-/* ────────────────────────── Minimal ABIs ──────────────────────────── */
-const AggregatorABI = [
-  "function reputationKeeper() view returns (address)"
-];
-
-const KeeperABI = [
-  "function deregisterOracle(address,bytes32)",
-  "function getOracleInfo(address,bytes32) view returns (bool isActive,int256,int256,uint256,bytes32,uint256,uint256,uint256,bool)",
-  "function owner() view returns (address)",
-  "function verdiktaToken() view returns (address)",
-];
-
-const ERC20_BALANCE = [
-  "function balanceOf(address) view returns (uint256)"
-];
-
-const OWNER_ABI = [
-  "function owner() view returns (address)"
-];
-
-/* ───────────── helper: bytes32 or ascii jobId → bytes32 ───────────── */
-const toBytes32 = (id) => {
-  if (/^0x[0-9a-f]{64}$/i.test(id)) return id;        // already bytes32
-  const bytes = ethers.toUtf8Bytes(id);
-  if (bytes.length > 32) throw new Error(`Job ID too long: ${id}`);
-  return ethers.hexlify(bytes).padEnd(66, "0");
-};
-
-/* ─────── helper: return owner(addr) if present, else addr itself ───── */
-async function getOwnerOrSelf(addr, provider, signer) {
-  const code = await provider.getCode(addr);
-  if (code === "0x") {
-    console.warn(
-      `${addr} has no byte-code (EOA?) – treating it as self-owned`
-    );
-    return addr.toLowerCase();
-  }
-  try {
-    const owner = await new ethers.Contract(addr, OWNER_ABI, signer).owner();
-    return owner.toLowerCase();
-  } catch {
-    console.warn(
-      `${addr} has byte-code but no owner() – treating it as self-owned`
-    );
-    return addr.toLowerCase();
-  }
+async function main() {
+  const { ethers } = hre;
+  const argv = yargs(hideBin(process.argv))
+    .option("aggregator", { alias: "a", type: "string", desc: "ReputationAggregator address" })
+    .option("oracle", { alias: "o", type: "string", desc: "the operator contract" })
+    .option("jobids", { alias: "j", type: "array", string: true, default: [], desc: "Chainlink job ids" })
+    .option("keys", { alias: "k", type: "array", string: true, default: [], desc: "keeper keys" })
+    .option("class", { alias: "c", type: "string", desc: "every registered arbiter of this class" })
+    .option("send", { type: "boolean", default: false, desc: "send the transactions" })
+    .option("from-block", { type: "number", desc: "first block of the scan for registrations" })
+    .strict().argv;
+  const [signer] = await ethers.getSigners();
+  if (!signer) throw new Error("No signer: set PRIVATE_KEY");
+  const env = { ...process.env, ...(argv["from-block"] != null ? { FROM_BLOCK: String(argv["from-block"]) } : {}) };
+  const ctx = await V2.connect(hre, { signer, aggregator: argv.aggregator, env });
+  const keys = await resolveKeys(ctx, { keys: argv.keys, oracle: argv.oracle, jobIds: argv.jobids, cls: argv.class });
+  console.log(`network ${hre.network.name}, keeper ${await ctx.keeper.getAddress()}, caller ${signer.address}`);
+  await unregisterArbiters(ctx, { keys, send: argv.send });
 }
 
-/* ───────────────────────────── Main ───────────────────────────────── */
-(async () => {
-  try {
-    /* CLI args */
-    const argv = yargs(hideBin(process.argv))
-      .option("aggregator",      { alias: "a", type: "string", demandOption: true })
-      .option("oracle",          { alias: "o", type: "string", demandOption: true })
-      .option("jobids",          { alias: "j", type: "array",  demandOption: true })
-      .strict().argv;
-
-    const [signer] = await ethers.getSigners();
-    const caller   = await signer.getAddress();
-    console.log("Caller:", caller);
-
-    /* Find ReputationKeeper */
-    const aggregator = new ethers.Contract(argv.aggregator, AggregatorABI, signer);
-    const keeperAddr = await aggregator.reputationKeeper();
-    console.log("ReputationKeeper:", keeperAddr);
-
-    const keeper = new ethers.Contract(keeperAddr, KeeperABI, signer);
-    const verdiktaTokenAddr = await keeper.verdiktaToken();
-    console.log("Verdikta token (wVDKA):", verdiktaTokenAddr);
-
-    /* Authorisation check */
-    const [oracleOwner, keeperOwner] = await Promise.all([
-      getOwnerOrSelf(argv.oracle, signer.provider, signer),
-      keeper.owner().then(o => o.toLowerCase()),
-    ]);
-
-    if (
-      caller.toLowerCase() !== oracleOwner &&
-      caller.toLowerCase() !== keeperOwner
-    ) {
-      throw new Error("Caller must be oracle owner (or EOA itself) or ReputationKeeper owner");
-    }
-
-    /* wVDKA balance before */
-    const verdikta  = new ethers.Contract(verdiktaTokenAddr, ERC20_BALANCE, signer);
-    const balBefore = await verdikta.balanceOf(caller);
-    console.log("Initial wVDKA balance:", ethers.formatEther(balBefore));
-
-    /* Loop through job IDs */
-    for (const rawId of argv.jobids) {
-      const jobId = toBytes32(rawId);
-      console.log(`\nJobID ${rawId} → ${jobId}`);
-
-      const info = await keeper.getOracleInfo(argv.oracle, jobId);
-      if (!info.isActive) {
-        console.log("Not registered – skipping");
-        continue;
-      }
-
-      console.log("Calling deregisterOracle…");
-      const tx = await keeper.deregisterOracle(argv.oracle, jobId);
-      await tx.wait();
-      console.log("Deregistered (tx:", tx.hash, ")");
-    }
-
-    /* wVDKA balance after */
-    const balAfter = await verdikta.balanceOf(caller);
-    console.log("\nFinal wVDKA balance:", ethers.formatEther(balAfter));
-    console.log("Oracle deregistration completed successfully");
-    process.exit(0);
-  } catch (err) {
-    console.error("Error during oracle deregistration:", err);
-    process.exit(1);
-  }
-})();
-
+main().then(() => process.exit(0)).catch((e) => { console.error(e.shortMessage || e.message || e); process.exit(1); });

@@ -69,8 +69,9 @@ Tests:
     priority, cancel, and a full round with solvency.
 - `scripts.ops.test.js`: the operations scripts (`single-query`, `simultaneous-tests`, `refund`,
   `register-oracle`, `unregister-oracle`, `monitor-contracts`, `oracle-poller`, `agg-history`,
-  `verify-all`) and `scripts/lib/v2-ops.js`: each step of a round found as it falls due, a failed
-  round settled and refunded, registration with and without a chain head, the two-step exit.
+  `verify-all`, `arbiter-stats`) and `scripts/lib/v2-ops.js`: each step of a round found as it
+  falls due, a failed round settled and refunded, registration with and without a chain head, the
+  two-step exit, and v2 rounds collected with their reveals decoded.
 - `gas.test.js`: full rounds for item 15's Small, Medium, Large and Jumbo (with and without beacons,
   with one-number answers, and with 20-outcome answers) against a 300-arbiter pool, the per-tx cap, and selection cost against pool size.
 
