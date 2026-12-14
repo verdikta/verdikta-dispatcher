@@ -161,7 +161,7 @@ npx hardhat run scripts/setAuthorizedSenders.js --network base_sepolia
 
 ### 3. Registering Arbiters with the v2 Keeper
 
-Every arbiter registers again with the v2 keeper; v1 registrations do not carry over. The repository's `register-oracle.js` scripts are v1 and not ported (see [MIGRATION.md](https://github.com/verdikta/verdikta-dispatcher/blob/beacon/reputationBasedAggregator/MIGRATION.md)); the arbiter node's `beacon` branch generates the hash chain. The calls:
+Every arbiter registers again with the v2 keeper; v1 registrations do not carry over. An arbiter's node registers itself with the installer on the arbiter repository's `beacon` branch, which generates and keeps the hash chain. The repository's `register-oracle.js` sends the same calls for an operator you own, with a chain head of 0 unless you pass one (the arbiter then starts frozen until its node's health job answers). The calls:
 
 1. `stakeToken.approve(keeper, stakeRequirement)` (100 VDKA by default), from the operator's owner.
 2. `keeper.registerArbiter(operator, jobId, fee, classes, chainHead)`: the caller must be the operator's `owner()` or the keeper owner; `fee` in ETH wei (`uint64`, above 0, at most `maxOracleFee()` to be selectable); 1 to 5 `uint64` classes; `chainHead` the head of the node's hash chain, or 0 to let the node's health job set it (the arbiter starts frozen until then).
@@ -272,7 +272,7 @@ with `libraries.js` exporting `{ AggregatorLib: "<address>", ScoringLib: "<addre
    ```
    An arbiter that does not answer its first health call within 60 s is frozen and not eligible.
 
-4. **A round end to end.** Send a request with a Small jury, call `drawJury` from two blocks later, `promote` once the commit phase has closed (and `closeCommits` if it is still open after 155 s with at least 5 commits), and read `getEvaluation`. The JavaScript in [Integration Examples](../examples/index.md#frontend-integration-examples) drives each step. The repository's `single-query.js` and `refund.js` are v1 and not ported. The v2 testnet milestone (TODO item 16) is a Small round and a Jumbo round with beacons completing end to end, including a failed round and a settlement.
+4. **A round end to end.** Send a request with a Small jury, call `drawJury` from two blocks later, `promote` once the commit phase has closed (and `closeCommits` if it is still open after 155 s with at least 5 commits), and read `getEvaluation`. The JavaScript in [Integration Examples](../examples/index.md#frontend-integration-examples) drives each step. The repository's `single-query.sh` sends the request and each of these steps as it falls due (`CLASS`, `JURY` and `BEACONS` choose the round), and `refund.sh` settles a round past its deadline and withdraws your credit. The v2 testnet milestone (TODO item 16) is a Small round and a Jumbo round with beacons completing end to end, including a failed round and a settlement.
 
 ## Compiler Configuration
 
@@ -306,17 +306,19 @@ with `libraries.js` exporting `{ AggregatorLib: "<address>", ScoringLib: "<addre
 
 ## Utility Scripts
 
-The scripts in `reputationBasedAggregator/scripts/` were written for v1 and have not been ported: on this branch `ethers.getContractAt("ReputationAggregator", …)` gets the v2 ABI, so run them against the live v1 contracts from a checkout of the `aggregator-v0.1.0` tag. [MIGRATION.md](https://github.com/verdikta/verdikta-dispatcher/blob/beacon/reputationBasedAggregator/MIGRATION.md#scripts-in-this-folder) lists each one with its v2 replacement:
+The scripts in `reputationBasedAggregator/scripts/` that the shell wrappers run are ported to v2. They find the contracts from `AGGREGATOR_ADDRESS`, or else from the deployment record of the network, and take the network as the wrapper's argument (default `base_sepolia`). To work with the live v1 contracts, use a checkout of the `aggregator-v0.1.0` tag. [MIGRATION.md](https://github.com/verdikta/verdikta-dispatcher/blob/beacon/reputationBasedAggregator/MIGRATION.md#scripts-in-this-folder) lists every script, including the few that are still v1.
 
-| Script (v1) | v2 replacement |
-|-------------|----------------|
-| `register-oracle.js` | `registerArbiter` with a chain head; `getArbiter(key)` |
-| `unregister-oracle.js` | `requestExit`, then `completeExit` after 2 days |
-| `reset-reputations-cl.js` | none (no reset in v2) |
-| `monitor-contracts.js`, `oracle-poller.js`, `agg-history.js` | `ArbiterRegistered` events, `classSize`, `getArbiter`, `getJury`, `getRoundInfo` |
-| `configure-contracts.js` | `setApproved`, `setLimits`, `setParams`, `setContracts` (or `deploy/`) |
-| `single-query.js` | the 10-argument request, `maxTotalFee(fee, floor, flag, K, P)`, then `drawJury` and `promote` |
-| `refund.js` | `settle`, `getRoundInfo`, `withdrawEth` |
-| `approve-link.js`, `withdraw-link-from-oracle.js`, `show-gas.js` | unchanged calls; check before use |
-
-`deploy.sh` runs `deploy/` and works with v2; `deploy_aggregatorOnly.sh` runs a v1 script.
+| Wrapper | What it does |
+|---------|--------------|
+| `single-query.sh` | One round from the request to its result: the request, `drawJury` (twice with beacons), `closeCommits` and `promote` if needed, `settle` after the deadline. `CLASS`, `JURY`, `BEACONS`, `CID`, `MAX_FEE` and `MIN_FEE` choose the round |
+| `simultaneous-tests.sh` | `NUM_QUERIES` rounds at once, with a diagnosis of any that gets no result |
+| `refund.sh [round]` | `settle` for a round past its deadline, then `withdrawEth` |
+| `agg-history.sh <round>` | One round's events in order, its slots, its beacons and its result |
+| `monitor.sh` | Parameters and wiring of the three contracts, the arbiters by status, each class's list |
+| `oracle-poller.sh` | Every arbiter: status, scores, fee, stake and health call |
+| `register-oracle.sh` | `registerArbiter` for `ORACLE_ADDR` and `JOB_IDS` (`CLASSES`, `FEE`, `CHAIN_HEADS`) |
+| `unregister-oracle.sh` | `requestExit`, then `completeExit` after 2 days; reports only, unless `SEND=1` |
+| `verify.sh` | Verifies all six contracts on the block explorer from the deployment records |
+| `size-contracts.sh` | Each contract's size against the 24,576-byte limit |
+| `test.sh` | The test suite, on the in-process network |
+| `deploy.sh` | Runs `deploy/` |

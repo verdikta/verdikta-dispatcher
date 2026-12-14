@@ -1,340 +1,87 @@
 #!/usr/bin/env node
-// scripts/simultaneous-tests.js  — original output preserved
+/*  scripts/simultaneous-tests.js
+    Several v2 rounds at once: sends NUM_QUERIES requests one after another, then drives them all to
+    their end (drawJury, closeCommits, promote, settle as each falls due) and reports each round.
+    A round with no result gets a diagnosis from its slots: who did not commit, who did not reveal.
+
+      npx hardhat run scripts/simultaneous-tests.js --network base_sepolia    (or ./simultaneous-tests.sh)
+
+    NUM_QUERIES (3) and BETWEEN_QUERY_DELAY in ms (200), plus the settings of single-query.js
+    (AGGREGATOR_ADDRESS, CLASS, JURY, BEACONS, CID, MAX_FEE, MIN_FEE, BASE_COST, SCALE, ALPHA).
+*/
 require("dotenv").config();
-const hre    = require("hardhat");
-const { ethers } = hre;
-const pause  = ms => new Promise(r => setTimeout(r, ms));
-const IS_BASE = hre.network.name === "base";
+const hre = require("hardhat");
+const V2 = require("./lib/v2-ops");
 
-/* ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-   EDIT ONLY THESE CONSTANTS
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ */
-// ETH-funded ReputationAggregator (set to your deployed addresses).
-const AGGREGATOR = IS_BASE
-  ? "0xd8F38bCBEE43bE3bd31655a563f20c9B3e67142a"
-  : "0xe8a385E473EA710c5a88Cc72681a16a26fe380e4";
-
-const NUM_QUERIES         = 3;
-const BETWEEN_QUERY_DELAY = 200;         // ms between tx submissions
-const NUM_INCREMENTS      = 12;
-const INCREMENT_DURATION  = 30_000;      // ms between polling rounds
-
-const JOB_CLASS           = 128;   // must match a class your ETH arbiters registered for (128 is proven working)
-// const JOB_CLASS           = 717;
-// ETH-denominated (wei). Request ceiling must be >= the arbiters' fee (0.00002 ETH on
-// Base and Base Sepolia on 2026-11-22; read it from the keeper's getOracleInfo)
-// and <= the aggregator's maxOracleFee (0.0004 ETH); base cost must be < the ceiling.
-const MAX_ORACLE_FEE      = ethers.parseEther("0.0001");      // typical fee
-const ESTIMATE_BASE_FEE   = ethers.parseEther("0.000000008"); // 8e9 wei
-const MAX_FEE_SCALING     = 5;
-const ALPHA               = 500;
-
-// Valid Verdikta query archive (same known-good CID as single-query.js). Override with CID env.
-const CIDS     = [process.env.CID || "Qma8vc6pEHEgFQkjS6qZbK4Ue8S7SkdhQ6eqLV2hcrDD53"];
-const ADDENDUM = "";
-const GAS_LIMIT = 6_000_000;   // fallback only; the per-call estimate (+20%) below is the normal path
-/* ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ */
-
-async function getSigner () {
-  const [cfg] = await hre.ethers.getSigners();
-  if (cfg) return cfg;
-  const pk = process.env.PRIVATE_KEY;
-  if (!pk) throw new Error("No signer available");
-  return new hre.ethers.Wallet(pk, hre.ethers.provider);
+async function diagnose(agg, keeper, aggId, log) {
+  const info = await agg.getRoundInfo(aggId);
+  const s = await V2.slotSummary(agg, aggId);
+  log(`\n┌─ round ${BigInt(aggId)}: ${V2.phaseName(info.phase)}`);
+  log(`│ commits ${s.committed}/${s.jury.K}, promoted ${s.promoted}/${s.jury.M}, reveals ${s.revealed} (needs ${s.jury.N})`);
+  const who = async (sl) => `slot ${sl.i} ${sl.oracle} job ${V2.jobIdText(hre.ethers, (await keeper.oracleJob(sl.key))[1])}`;
+  for (const sl of s.noCommit) log(`│ no commit: ${await who(sl)}`);
+  for (const sl of s.noReveal) log(`│ no reveal: ${await who(sl)}`);
+  const d = await agg.getDecline(aggId);
+  if (d.quorum) log(`│ the jury declined the request (blame ${d.blame}, mode ${d.mode})`);
+  if (Number(info.phase) === V2.PH.DRAW) log("│ never drawn: nobody sent drawJury, or it is not yet block B+2");
+  log("└" + "─".repeat(70));
 }
 
-/* ------------------------------------------------------------------ */
-/* Diagnostic helper – called only *after* the main loop for failures */
-/* ------------------------------------------------------------------ */
-async function diagnoseTimeout(agg, aggId) {
-  const filter = {
-    address: agg.target,
-    topics: [
-      [
-        agg.interface.getEvent("CommitReceived").topicHash,
-        agg.interface.getEvent("RevealRequestDispatched").topicHash,
-        agg.interface.getEvent("NewOracleResponseRecorded").topicHash,
-        agg.interface.getEvent("EvaluationFailed").topicHash
-      ],
-      aggId
-    ],
-    fromBlock: 0, toBlock: "latest"
-  };
-  const raw  = await hre.ethers.provider.getLogs(filter);
-  const logs = raw.map(l => agg.interface.parseLog(l));
+async function simultaneous(ctx, p, { n = 3, delayMs = 200, log = console.log, driveOpts = {} } = {}) {
+  const { ethers } = hre;
+  const { agg, keeper } = ctx;
+  const j = p.jury;
+  log(`${n} rounds: class ${p.cls}, jury ${j.K}/${j.M}/${j.N}/${j.P}, timeout ${j.timeout} s, beacons ${p.beacons ? "on" : "off"}`);
+  const ceiling = await agg.maxOracleFee();
+  if (p.maxFee > ceiling) throw new Error(`MAX_FEE ${ethers.formatEther(p.maxFee)} is above the aggregator's maxOracleFee ${ethers.formatEther(ceiling)}`);
+  if (await agg.paused()) throw new Error("The aggregator is paused");
+  if (!(await keeper.isContractApproved(await agg.getAddress()))) throw new Error("The keeper has not approved this aggregator");
+  const eligible = await keeper.eligibleCount(p.cls, p.maxFee);
+  if (eligible === 0n) throw new Error(`No arbiter of class ${p.cls} is eligible at this fee ceiling`);
+  const required = await V2.quote(agg, p);
+  log(`eligible arbiters ${eligible}; prepayment per round ${ethers.formatEther(required)} ETH`);
 
-  const commits = new Map();   // slot -> operator
-  const reveals = new Map();   // slot -> operator
-  let revealReqCnt  = 0;       // how many RevealRequestDispatched
-  let hashMismatch  = 0;       // how many mismatches
-  let badFormat     = 0;       // how many bad formats
-  const totalSlots = Number(await agg.commitOraclesToPoll());  // K
-  const requiredRev = Number(await agg.oraclesToPoll());       // M
-  const slots = new Map();     // tracks every pollIndex we see
-
-  logs.forEach(l => {
-    if (l.name === "CommitReceived") {
-      commits.set(l.args.pollIndex.toString(), l.args.operator);
-      slots.set (l.args.pollIndex.toString(), l.args.operator);
-    }
-    if (l.name === "NewOracleResponseRecorded") {
-      reveals.set(l.args.pollIndex.toString(), l.args.operator);
-      slots.set (l.args.pollIndex.toString(), l.args.operator);
-    }
-    if (l.name === "RevealRequestDispatched") revealReqCnt += 1;
-    if (l.name === "RevealHashMismatch")      hashMismatch += 1;
-    if (l.name === "InvalidRevealFormat")     badFormat    += 1;
-  });
-
-  const evFail = logs.find(l => l.name === "EvaluationFailed");
-  const phase  = evFail ? evFail.args.phase : "timeout";
-
-  const missingCommit = [];
-  const missingReveal = [];
-  for (const [slot, op] of slots) {
-    if (!commits.has(slot))       missingCommit.push(op);
-    else if (!reveals.has(slot) && !missingReveal.includes(op))
-                                 missingReveal.push(op);
-  }
-
-  console.log("\n┌─ Diagnostic for aggId", aggId, "────────");
-  console.log(`│ Outcome: ${phase === "commit" ? "commit-phase timeout"
-                : phase === "reveal" ? "reveal-phase timeout"
-                : "timeout (undetermined)"}` );
-  console.log(`│ Commits:  ${commits.size} / ${totalSlots}` );
-  console.log(`│ Reveals requested: ${revealReqCnt}` );
-  console.log(`│ Reveal hash mismatches: ${hashMismatch}` );
-  console.log(`│ Invalid reveal formats: ${badFormat}`);
-  console.log(`│ Reveals:  ${reveals.size} / ${requiredRev}` );
-  if (missingCommit.length)
-    console.log(`│ Missing commits from: ${missingCommit.join(" ")}`.padEnd(58) );
-  if (missingReveal.length)
-    console.log(`│ Missing reveals from: ${missingReveal.join(" ")}`.padEnd(58) );
-  console.log("└" + "─".repeat(98) );
-}
-
-/* ------------------------------------------------------------------ */
-/* Main                                                               */
-/* ------------------------------------------------------------------ */
-(async () => {
-  const signer = await getSigner();
-  console.log("Using signer:", await signer.getAddress());
-  console.log("RPC endpoint:", hre.network.config.url || "in-process Hardhat node");
-
-  const aggAbi  = (await hre.artifacts.readArtifact("ReputationAggregator")).abi;
-  const agg  = new hre.ethers.Contract(AGGREGATOR, aggAbi, signer);
-
-  /* --- QUICK SANITY CHECKS ------------------------------------------------- */
-  const me = await signer.getAddress();
-  // ETH-funded: the requester pays in native ETH; there is no LINK token or allowance.
-  console.log(`ETH balance:    ${ethers.formatEther(await hre.ethers.provider.getBalance(me))} ETH`);
-
-  // Aggregator parameter guards commonly checked in requestAIEvaluationWithApproval
-  try {
-    const maxFee = await agg.maxOracleFee?.();
-    if (maxFee) {
-      console.log("Aggregator.maxOracleFee:", ethers.formatEther(maxFee), "ETH");
-      if (MAX_ORACLE_FEE > maxFee) {
-        console.error(
-          `\nMAX_ORACLE_FEE (${ethers.formatEther(MAX_ORACLE_FEE)}) exceeds Aggregator.maxOracleFee (${ethers.formatEther(maxFee)}).`
-        );
-        process.exit(1);
-      }
-    }
-  } catch {}
-
-  // Keeper approval check
-  try {
-    const keeperAddr = await agg.reputationKeeper?.();
-    if (keeperAddr) {
-      const keeperAbi  = require("./lib/keeperAbi").keeperAbi(hre)   // with the lens's views;
-      const keeper     = new ethers.Contract(keeperAddr, keeperAbi, signer);
-      const approved   = await keeper.isContractApproved(AGGREGATOR);
-      console.log("Keeper approves aggregator:", approved);
-      if (!approved) {
-        console.error("\nAggregator is NOT approved in Keeper. Run your keeper approval wiring step.\n");
-        process.exit(1);
-      }
-    }
-  } catch {}
-
-  // Optional: job class gate
-  try {
-    const allowed = await agg.isJobClassEnabled?.(JOB_CLASS);
-    if (typeof allowed === "boolean") {
-      console.log(`Job class ${JOB_CLASS} enabled:`, allowed);
-      if (!allowed) {
-        console.error(`\nJob class ${JOB_CLASS} is not enabled on Aggregator.\n`);
-        process.exit(1);
-      }
-    }
-  } catch {}
-
-  /* ––––– ETH funding per query ––––– */
-  // Worst-case ETH to attach to each request; unspent slack is refunded as ethOwed credit.
-  const REQUIRED = await agg.maxTotalFee(MAX_ORACLE_FEE);
-  console.log(`Per-query ETH value: ${ethers.formatEther(REQUIRED)} ETH  (x${NUM_QUERIES} queries)`);
-
-  /* helper to submit a single query (unchanged output) */
-  async function sendQuery(idx, nonce, delayMs) {
-    if (delayMs) await pause(delayMs);
-
-    // Dry-run to surface logic reverts early
+  const rounds = [];
+  for (let i = 0; i < n; i++) {
+    if (i) await V2.sleep(delayMs);
     try {
-      await agg.getFunction("requestAIEvaluationWithApproval").staticCall(
-        CIDS, ADDENDUM, ALPHA,
-        MAX_ORACLE_FEE, ESTIMATE_BASE_FEE, MAX_FEE_SCALING, JOB_CLASS,
-        { value: REQUIRED }
-      );
+      const { aggId, tx, receipt } = await V2.sendRequest(agg, p, { value: required });
+      log(`[${i + 1}] request ${tx.hash}, round ${BigInt(aggId)}`);
+      rounds.push({ aggId, fromBlock: receipt.blockNumber, label: `[${i + 1}] ` });
     } catch (e) {
-      console.error(`[${idx}] dry-run revert → ${e.shortMessage || e.message || e}`);
-      // Try to decode custom error (ethers v6)
-      try {
-        const data =
-          e.data ??
-          e.error?.data ??
-          e.value?.data ??
-          (typeof e === "object" ? e : null);
-        if (data) {
-          const decoded = agg.interface.parseError(data);
-          console.error(`[${idx}] decoded error: ${decoded.name}`, decoded.args);
-        }
-      } catch {}
-      return null;
+      let why = e.shortMessage || e.message || String(e);
+      try { why = agg.interface.parseError(e.data ?? e.error?.data).name; } catch { /* not a custom error */ }
+      log(`[${i + 1}] request refused: ${why}`);
     }
-
-    // Gas estimate (+20% buffer), fallback to configured GAS_LIMIT
-    let gasLimit;
-    try {
-      const est = await agg.getFunction("requestAIEvaluationWithApproval").estimateGas(
-        CIDS, ADDENDUM, ALPHA,
-        MAX_ORACLE_FEE, ESTIMATE_BASE_FEE, MAX_FEE_SCALING, JOB_CLASS,
-        { value: REQUIRED }
-      );
-      gasLimit = (est * 120n) / 100n;
-    } catch {
-      gasLimit = BigInt(typeof GAS_LIMIT === "number" ? GAS_LIMIT : 3_000_000);
-    }
-
-    // Fee overrides (prefer EIP-1559 from provider; else legacy)
-    let overrides = {};
-    try {
-      const fee = await hre.ethers.provider.getFeeData();
-      if (fee?.maxFeePerGas && fee?.maxPriorityFeePerGas) {
-        overrides = {
-          maxFeePerGas: fee.maxFeePerGas,
-          maxPriorityFeePerGas: fee.maxPriorityFeePerGas,
-        };
-      } else if (fee?.gasPrice) {
-        overrides = { gasPrice: fee.gasPrice };
-      }
-    } catch {
-      // ignore and send without explicit fee overrides
-    }
-
-    // Send transaction
-    const tx = await agg.requestAIEvaluationWithApproval(
-      CIDS, ADDENDUM, ALPHA,
-      MAX_ORACLE_FEE, ESTIMATE_BASE_FEE, MAX_FEE_SCALING, JOB_CLASS,
-      { nonce, gasLimit, value: REQUIRED, ...overrides }
-    );
-    console.log(`[${idx}] tx sent →`, tx.hash);
-    const rcpt = await tx.wait(1);
-
-    // Extract RequestAIEvaluation event
-    const ev = rcpt.logs
-      .map(l => { try { return agg.interface.parseLog(l); } catch { return null; } })
-      .find(l => l && l.name === "RequestAIEvaluation");
-
-    if (!ev) {
-      console.log(`[${idx}] RequestAIEvaluation event not found`);
-      return { aggId: null };
-    }
-
-    console.log(`[${idx}] aggId = ${ev.args.aggRequestId}`);
-    return { aggId: ev.args.aggRequestId };
   }
+  const results = await V2.driveRounds(ctx, rounds, { log, ...driveOpts });
 
-  /* fire queries */
-  const startNonce = await signer.getNonce();
-  const aggIds     = [];
-  for (let i = 0; i < NUM_QUERIES; i++) {
-    const res = await sendQuery(i + 1, startNonce + i, i ? BETWEEN_QUERY_DELAY : 0);
-    if (res && res.aggId) aggIds.push(res.aggId);
+  const count = { ok: 0, failed: 0, pending: 0 };
+  log("\nResults:");
+  for (const r of rounds) {
+    const res = results.get(r.aggId);
+    const kind = res.ok ? "ok" : res.failed ? "failed" : "pending";
+    count[kind]++;
+    log(`${r.label}${kind === "ok" ? "SUCCESS" : kind === "failed" ? "FAILED" : "NO RESULT YET"} round ${BigInt(r.aggId)}` +
+      (res.ok ? `: ${res.scores.join(", ")} after ${res.seconds} s` : `: ${V2.phaseName(res.phase)}`));
   }
+  log(`\nCompleted: ${count.ok}, Failed: ${count.failed}, No result: ${count.pending}, Refused: ${n - rounds.length}`);
+  for (const r of rounds) if (!results.get(r.aggId).ok) await diagnose(agg, keeper, r.aggId, log);
+  return { rounds, results, count, refused: n - rounds.length };
+}
 
-  /* polling loop */
-  const completed = new Set();
-  const failed    = new Set();
-  const errored   = new Set();
-
-  console.log(`\nChecking for results every ${INCREMENT_DURATION/1000} seconds...`);
-  for (let round = 0; round < NUM_INCREMENTS; round++) {
-    await pause(INCREMENT_DURATION);
-    console.log(`\nStatus check ${round + 1}:`);
-
-    for (const id of aggIds) {
-      if (completed.has(id) || failed.has(id) || errored.has(id)) continue;
-
-      try {
-        console.log(`  Checking ${id}...`);
-        const [scores, cids, has] = await agg.getEvaluation(id);
-        console.log(`    hasResponses: ${has}, likelihoods.length: ${scores.length}`);
-        console.log(`    likelihoods: [${scores.map(x => x.toString()).join(", ")}]`);
-        console.log(`    justifications: "${cids}"`);
-
-        if (has && scores.length) {
-          const allZero = scores.every(x => x === 0n);
-          const empty   = !cids.trim();
-          if (allZero || empty) {
-            console.log(`ERROR: ${id} - Invalid data`);
-            errored.add(id);
-          } else {
-            console.log(`SUCCESS: ${id}`);
-            completed.add(id);
-          }
-        } else {
-          const isFail = await agg.isFailed(id);
-          console.log(`    failed: ${isFail}`);
-          if (isFail) {
-            console.log(`FAILED: ${id}`);
-            failed.add(id);                          // diagnostics later
-          } else {
-            console.log(`    Still pending: ${id}`);
-          }
-        }
-      } catch (e) {
-        console.log(`    Error checking ${id}: ${e.message}`);
-        errored.add(id);
-      }
-    }
-
-    console.log(`Completed: ${completed.size}, Failed: ${failed.size}, Error: ${errored.size}, Pending: ${aggIds.length - completed.size - failed.size - errored.size}`);
-
-    if (completed.size + failed.size + errored.size === aggIds.length) break;
-  }
-
-  /* final summary (identical format) */
-  console.log(`\nFinal Results:`);
-  console.log(`Completed: ${completed.size}`);
-  console.log(`Failed: ${failed.size}`);
-  console.log(`Error: ${errored.size}`);
-  console.log(`Timed out: ${aggIds.length - completed.size - failed.size - errored.size}`);
-
-  console.log(`\nDetailed Breakdown:`);
-  aggIds.forEach((id, i) => {
-    if (completed.has(id))      console.log(`[${i+1}] SUCCESS: ${id}`);
-    else if (failed.has(id))    console.log(`[${i+1}] FAILED: ${id}`);
-    else if (errored.has(id))   console.log(`[${i+1}] ERROR: ${id}`);
-    else                        console.log(`[${i+1}] TIMEOUT: ${id}`);
+async function main() {
+  const [signer] = await hre.ethers.getSigners();
+  if (!signer) throw new Error("No signer: set PRIVATE_KEY");
+  const ctx = await V2.connect(hre, { signer });
+  if (!ctx.agg) throw new Error("No aggregator: set AGGREGATOR_ADDRESS");
+  console.log(`network ${hre.network.name}, aggregator ${await ctx.agg.getAddress()}, caller ${signer.address}`);
+  console.log(`balance ${hre.ethers.formatEther(await hre.ethers.provider.getBalance(signer.address))} ETH`);
+  const r = await simultaneous(ctx, V2.requestParams(hre.ethers), {
+    n: Number(process.env.NUM_QUERIES || 3), delayMs: Number(process.env.BETWEEN_QUERY_DELAY || 200),
   });
+  if (r.count.ok !== Number(process.env.NUM_QUERIES || 3)) process.exitCode = 1;
+}
 
-  /* NEW: diagnostics printed only for failed or timed-out runs */
-  for (const id of aggIds) {
-    if (failed.has(id) || (!completed.has(id) && !errored.has(id)))
-      await diagnoseTimeout(agg, id);
-  }
-
-  agg.removeAllListeners();
-})().catch(err => { console.error(err); process.exitCode = 1; });
-
+module.exports = { simultaneous, diagnose };
+if (require.main === module) main().catch((e) => { console.error(e.shortMessage || e.message || e); process.exit(1); });

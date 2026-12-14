@@ -1,83 +1,65 @@
 #!/usr/bin/env node
-/*
-  scripts/refund.js — reclaim ETH from the ETH-funded ReputationAggregator.
+/*  scripts/refund.js
+    Withdraw the caller's ETH credit from the v2 aggregator; with AGG_ID, first settle that round.
 
-  Two steps (the second always runs, the first only if AGG_ID is given):
-    1. If AGG_ID is set and that round has timed out but isn't settled, call
-       finalizeEvaluationTimeout(aggId) — this releases the round's reserved ETH
-       into the requester's ethOwed credit. (Base already paid to polled oracles
-       stays with them — pay-all design.)
-    2. withdrawEth() — pull the caller's entire ethOwed balance to the caller's wallet.
+    1. AGG_ID (a round number or its bytes32 id): settle(aggId) if it is due, that is, the round was
+       drawn, has not settled and is past its deadline. Settling a failed round credits what the
+       requester is owed (to the requester, whoever calls). A round that was never drawn cannot be
+       settled; an undrawn round can only be cancelled a day after its request, to the arbiter pool.
+    2. withdrawEth(): the caller's whole ethOwed balance (refunds, draw rewards, fees) to the caller.
 
-  Usage:
-    # just withdraw whatever credit you have:
-    npx hardhat run scripts/refund.js --network base_sepolia
-    # finalize a specific stuck round first, then withdraw:
-    AGG_ID=0x... npx hardhat run scripts/refund.js --network base_sepolia
+      npx hardhat run scripts/refund.js --network base_sepolia              (or ./refund.sh)
+      AGG_ID=12 npx hardhat run scripts/refund.js --network base_sepolia    (or ./refund.sh 12)
 
-  Aggregator is resolved per-network (override with the AGG env var).
+    AGGREGATOR_ADDRESS overrides the deployment record.
 */
 require("dotenv").config();
 const hre = require("hardhat");
-const { ethers } = hre;
+const V2 = require("./lib/v2-ops");
 
-const AGG_BY_NET = {
-  base:         "0xd8F38bCBEE43bE3bd31655a563f20c9B3e67142a",
-  base_sepolia: "0xe8a385E473EA710c5a88Cc72681a16a26fe380e4",
-};
-
-(async () => {
-  const [signer] = await ethers.getSigners();
-  if (!signer) throw new Error("No signer — set PRIVATE_KEY");
-  const me = await signer.getAddress();
-
-  const aggAddr = process.env.AGG || AGG_BY_NET[hre.network.name];
-  if (!aggAddr || !ethers.isAddress(aggAddr)) throw new Error(`No aggregator for ${hre.network.name}; set AGG env`);
-
-  const abi = (await hre.artifacts.readArtifact("ReputationAggregator")).abi;
-  const agg = new ethers.Contract(aggAddr, abi, signer);
-  console.log(`Network: ${hre.network.name}  aggregator: ${aggAddr}  caller: ${me}`);
-
-  /* 1) Optional: finalize a timed-out round to release its reserve into ethOwed. */
-  let finalized = false;
-  const aggId = process.env.AGG_ID;
+async function refund({ agg, provider }, { aggId, log = console.log } = {}) {
+  const { ethers } = hre;
+  const me = await agg.runner.getAddress();
+  let settled = false;
   if (aggId) {
-    if (!/^0x[0-9a-fA-F]{64}$/.test(aggId)) throw new Error(`AGG_ID must be a bytes32 hex string: ${aggId}`);
-    const s = await agg.getAggregationStatus(aggId);
-    if (s.isComplete) {
-      console.log(`Round ${aggId} already settled (failed=${s.failed}); nothing to finalize.`);
-    } else {
-      const now = (await ethers.provider.getBlock("latest")).timestamp;
-      const deadline = Number(s.startTimestamp) + Number(await agg.responseTimeoutSeconds());
-      if (now < deadline) {
-        console.log(`Round not timed out yet (${deadline - now}s remaining); skipping finalize.`);
-      } else {
-        if (s.requester.toLowerCase() !== me.toLowerCase()) {
-          console.log(`Note: round requester is ${s.requester} — its refund credits THAT address, not you.`);
-        }
-        console.log("Finalizing timed-out round…");
-        const r = await (await agg.finalizeEvaluationTimeout(aggId)).wait();
-        console.log("finalizeEvaluationTimeout tx:", r.hash);
-        finalized = true;
-      }
+    const id = V2.toAggId(ethers, aggId);
+    const info = await agg.getRoundInfo(id);
+    const phase = Number(info.phase);
+    const now = (await provider.getBlock("latest")).timestamp;
+    if (phase === 0) log(`Round ${BigInt(id)} does not exist.`);
+    else if (phase >= V2.PH.SETTLED) log(`Round ${BigInt(id)} is already ${V2.phaseName(phase)}; nothing to settle.`);
+    else if (phase < V2.PH.COMMIT) log(`Round ${BigInt(id)} is ${V2.phaseName(phase)}: it has no deadline until it is drawn (send drawJury).`);
+    else if (BigInt(now) <= info.deadline) log(`Round ${BigInt(id)} is not due: ${info.deadline - BigInt(now)} s to its deadline.`);
+    else {
+      const { receipt: r } = await V2.send(agg, "settle", [id]);
+      settled = true;
+      log(`settle: ${r.hash}; the round is now ${V2.phaseName((await agg.getRoundInfo(id)).phase)}`);
     }
   }
-
-  /* 2) Withdraw the caller's entire ethOwed credit. */
   let owed = await agg.ethOwed(me);
-  // A finalize in step 1 credits ethOwed in the just-mined block; a load-balanced RPC
-  // can briefly return the stale (pre-finalize) value, so retry before giving up.
-  for (let i = 0; finalized && owed === 0n && i < 5; i++) {
-    await new Promise((r) => setTimeout(r, 2500));
+  // a load-balanced RPC can still answer from before the settle
+  for (let i = 0; settled && owed === 0n && i < 5; i++) {
+    await V2.sleep(2500);
     owed = await agg.ethOwed(me);
   }
-  console.log("ethOwed credit:", ethers.formatEther(owed), "ETH");
-  if (owed === 0n) { console.log("Nothing to withdraw."); return; }
+  log(`credit of ${me}: ${ethers.formatEther(owed)} ETH`);
+  if (owed === 0n) {
+    log("Nothing to withdraw.");
+    return { settled, withdrawn: 0n };
+  }
+  const { receipt: r } = await V2.send(agg, "withdrawEth");
+  log(`withdrawEth: ${r.hash}`);
+  return { settled, withdrawn: owed };
+}
 
-  const before = await ethers.provider.getBalance(me);
-  const r = await (await agg.withdrawEth()).wait();
-  const after = await ethers.provider.getBalance(me);
-  console.log("withdrawEth tx:", r.hash);
-  console.log(`Wallet: ${ethers.formatEther(before)} → ${ethers.formatEther(after)} ETH`);
-  console.log("Done.");
-})().then(() => process.exit(0)).catch((e) => { console.error(e.shortMessage || e.message || e); process.exit(1); });
+async function main() {
+  const [signer] = await hre.ethers.getSigners();
+  if (!signer) throw new Error("No signer: set PRIVATE_KEY");
+  const ctx = await V2.connect(hre, { signer });
+  if (!ctx.agg) throw new Error("No aggregator: set AGGREGATOR_ADDRESS");
+  console.log(`network ${hre.network.name}, aggregator ${await ctx.agg.getAddress()}, caller ${signer.address}`);
+  await refund(ctx, { aggId: process.env.AGG_ID });
+}
+
+module.exports = { refund };
+if (require.main === module) main().then(() => process.exit(0)).catch((e) => { console.error(e.shortMessage || e.message || e); process.exit(1); });

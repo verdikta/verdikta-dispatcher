@@ -1,202 +1,92 @@
 #!/usr/bin/env node
-/*
-  scripts/monitor-contracts.js – Hardhat + ethers
-  Show status of WrappedVerdiktaToken, ReputationKeeper and ReputationAggregator.
+/*  scripts/monitor-contracts.js
+    The state of a v2 deployment: the aggregator's limits and parameters, the keeper's, JuryBeacons',
+    how they are wired, the arbiters by status and each class's list. Read-only; needs no key.
 
-  Run, e.g.
-    npx hardhat run scripts/monitor-contracts.js --network base_sepolia
+      npx hardhat run scripts/monitor-contracts.js --network base_sepolia     (or ./monitor.sh)
+
+    AGGREGATOR_ADDRESS overrides the deployment record; FROM_BLOCK is where the scan for
+    registrations starts (default: the keeper's deployment block). oracle-poller.js lists each arbiter.
 */
-
 require("dotenv").config();
 const hre = require("hardhat");
-const { ethers, deployments } = hre;
+const V2 = require("./lib/v2-ops");
 
-/* --------------------------------------------------------- */
-/* Helpers                                                   */
-/* --------------------------------------------------------- */
-function bytes32ToAscii(b32) {
-  const hex = b32.startsWith("0x") ? b32.slice(2) : b32;
-  let out = "";
-  for (let i = 0; i < hex.length; i += 2) {
-    const byte = parseInt(hex.slice(i, i + 2), 16);
-    if (byte === 0) break;            // stop at first padding 0x00
-    out += String.fromCharCode(byte);
+async function monitor(ctx, { log = console.log } = {}) {
+  const { ethers } = hre;
+  const { agg, keeper, beacons, provider } = ctx;
+  const eth = (v) => `${ethers.formatEther(v)} ETH`;
+  const keeperAddr = await keeper.getAddress();
+  const out = { arbiters: [], classes: {} };
+
+  if (agg) {
+    const aggAddr = await agg.getAddress();
+    const [owner, paused, maxJury, maxTimeout, tPlus, bonus, perReq, gas, floor, maxFee, drawFees, promoteFees, priority, window, rounds, head, pool, balance] =
+      await Promise.all([
+        agg.owner(), agg.paused(), agg.maxJury(), agg.maxTimeout(), agg.tPlus(), agg.bonusMultiplier(), agg.settlePerRequest(),
+        agg.dispatchGas(), agg.spreadFloor(), agg.maxOracleFee(), agg.drawRewardFees(), agg.promoteRewardFees(),
+        agg.requesterDrawPriority(), agg.revealWindow(), agg.roundCount(), agg.settleHead(), agg.ethOwed(ethers.ZeroAddress),
+        provider.getBalance(aggAddr),
+      ]);
+    out.rounds = Number(rounds);
+    log(`ReputationAggregator ${aggAddr}`);
+    log(`  owner ${owner}${paused ? "   PAUSED" : ""}`);
+    log(`  limits: juries up to K = ${maxJury}, timeouts up to ${maxTimeout} s, T+ ${tPlus} s, fee ceiling ${eth(maxFee)}`);
+    log(`  bonus x${bonus}, draw reward ${drawFees} fees (requester first for ${priority} s), promote reward ${promoteFees} fee(s), reveal window ${window} s`);
+    log(`  settles ${perReq} x K slots per request, dispatch gas ${gas}, spread floor ${floor}`);
+    log(`  rounds ${rounds}, settle queue head ${head}, balance ${eth(balance)}, arbiter pool ${eth(pool)}`);
+    const approved = await keeper.isContractApproved(aggAddr);
+    out.wired = approved;
+    log(`  keeper ${keeperAddr}: ${approved ? "approves this aggregator" : "DOES NOT APPROVE this aggregator"}`);
+    if (beacons) {
+      const bAddr = await beacons.getAddress();
+      const [polled, quorum, timeout, ok, roles, bKeeper] = await Promise.all([
+        beacons.polled(), beacons.quorum(), beacons.timeout(), beacons.approved(aggAddr), keeper.roles(bAddr), beacons.keeper(),
+      ]);
+      const faults = [
+        ok ? null : "DOES NOT APPROVE this aggregator",
+        Number(roles) & 2 ? null : "HAS NO SELECT ROLE at the keeper",
+        bKeeper.toLowerCase() === keeperAddr.toLowerCase() ? null : `USES ANOTHER KEEPER ${bKeeper}`,
+      ].filter(Boolean);
+      out.wired = out.wired && !faults.length;
+      log(`JuryBeacons ${bAddr}: ${polled} polled, first ${quorum} used, ${timeout} s${faults.length ? "   " + faults.join("; ") : ""}`);
+    } else log("JuryBeacons: none set (requests with beacons will fail)");
+  }
+
+  const [kOwner, token, lens, stake, shortlist, maxScan, live, deadline, lock, decay, unbond, evictAfter, maxOff, burn, burnBan, pts, regLen] =
+    await Promise.all([
+      keeper.owner(), keeper.verdiktaToken(), keeper.lens(), keeper.stakeRequirement(), keeper.shortlistSize(), keeper.maxScan(),
+      keeper.liveRandom(), keeper.callDeadline(), keeper.lockDuration(), keeper.decayPeriod(), keeper.unbondingPeriod(),
+      keeper.evictAfter(), keeper.maxOffenses(), keeper.burnPerBlock(), keeper.burnOnBan(), keeper.points(), keeper.registryLength(),
+    ]);
+  log(`ReputationKeeper ${keeperAddr}`);
+  log(`  owner ${kOwner}, lens ${lens}, stake token ${token}`);
+  log(`  stake ${ethers.formatEther(stake)} per arbiter, shortlist ${shortlist}, scan up to ${maxScan} slots, ${live} random health probes per draw`);
+  log(`  health call deadline ${deadline} s, block ${lock} s, decay period ${decay} s, unbonding ${unbond} s, evict after ${evictAfter} s`);
+  log(`  points: start ${pts.start}, cap ${pts.cap}, gain ${pts.gain}, minor ${pts.minor}, major ${pts.major}, fail ${pts.fail}, no commit ${pts.nocommit}, idle ${pts.idle}`);
+  log(`  ban after ${maxOff} offenses, burn per block ${ethers.formatEther(burn)}, burn on ban ${burnBan}`);
+
+  const now = (await provider.getBlock("latest")).timestamp;
+  const entries = await V2.arbiterKeys(keeper, provider, ctx.fromBlock);
+  for (const e of entries) out.arbiters.push(await V2.readArbiter(keeper, e, now));
+  const by = {};
+  for (const a of out.arbiters) by[a.status] = (by[a.status] || 0) + 1;
+  log(`Arbiters: ${regLen} in the registry, ${entries.length} ever registered` +
+    (entries.length ? ` (${Object.entries(by).map(([s, n]) => `${n} ${s}`).join(", ")})` : ""));
+  const classes = [...new Set(out.arbiters.filter((a) => a.status !== "removed").flatMap((a) => a.classes))].sort((a, b) => Number(a) - Number(b));
+  for (const c of classes) {
+    const [s, eligible] = await Promise.all([keeper.classStats(c), agg ? keeper.eligibleCount(c, await agg.maxOracleFee()) : 0n]);
+    out.classes[c] = { slots: Number(s.slots), listed: Number(s.listed), ghosts: Number(s.ghosts), eligible: Number(eligible) };
+    log(`  class ${c}: ${s.listed} listed in ${s.slots} slots${agg ? `, ${eligible} eligible at the fee ceiling` : ""}` +
+      (Number(s.slots) > Number(maxScan) ? "   LONGER THAN maxScan (tidy-classes.js)" : ""));
   }
   return out;
 }
 
-/* --------------------------------------------------------- */
-/* Main                                                      */
-/* --------------------------------------------------------- */
-(async () => {
-  try {
-    console.log("Starting contract monitoring…\n");
+async function main() {
+  console.log(`network ${hre.network.name}`);
+  await monitor(await V2.connect(hre));
+}
 
-    /* Provider & signer ------------------------------------ */
-    const provider = ethers.provider;
-    const [signer] = await ethers.getSigners();
-
-    /* Deployment artifacts --------------------------------- */
-    const keeperInfo     = await deployments.get("ReputationKeeper");
-    const aggregatorInfo = await deployments.get("ReputationAggregator");
-
-    /* WrappedVerdiktaToken deployment (or env) ------------- */
-    let verdiktaAddr, verdiktaAbi;
-    try {
-      const t = await deployments.get("WrappedVerdiktaToken");
-      verdiktaAddr = t.address;
-      verdiktaAbi  = t.abi;
-    } catch {
-      // Choose per-network env var, else generic fallback
-      const netName = hre.network.name; // e.g., "base" or "base_sepolia"
-      const envMap = {
-        base:         process.env.WRAPPED_VERDIKTA_TOKEN_BASE,
-        base_sepolia: process.env.WRAPPED_VERDIKTA_TOKEN_BASE_SEPOLIA,
-      };
-      verdiktaAddr = envMap[netName] || process.env.WRAPPED_VERDIKTA_TOKEN;
-      if (!verdiktaAddr)
-        throw new Error("Token not deployed and WRAPPED_VERDIKTA_TOKEN is missing");
-      verdiktaAbi = [
-        "function name() view returns (string)",
-        "function symbol() view returns (string)",
-        "function totalSupply() view returns (uint256)",
-        "function balanceOf(address) view returns (uint256)",
-      ];
-    }
-
-    /* Contract instances ----------------------------------- */
-    const verdikta   = new ethers.Contract(verdiktaAddr, verdiktaAbi, provider);
-    const keeper     = new ethers.Contract(keeperInfo.address,     keeperInfo.abi,     provider);
-    const aggregator = new ethers.Contract(aggregatorInfo.address, aggregatorInfo.abi, provider);
-
-    /* Network ---------------------------------------------- */
-    const net = await provider.getNetwork();
-    console.log("=== Deployment Information ===");
-    console.log(`Network: ${net.name ?? "unknown"} (ID: ${net.chainId})`);
-
-    /* Token ------------------------------------------------- */
-    console.log("\n=== WrappedVerdiktaToken ===");
-    const [tName, tSymbol, tSupply] = await Promise.all([
-      verdikta.name(),
-      verdikta.symbol(),
-      verdikta.totalSupply(),
-    ]);
-    console.log(`Address: ${verdiktaAddr}`);
-    console.log(`Name:    ${tName}`);
-    console.log(`Symbol:  ${tSymbol}`);
-    console.log(`Supply:  ${ethers.formatEther(tSupply)} tokens`);
-
-    /* Keeper ------------------------------------------------ */
-    console.log("\n=== ReputationKeeper ===");
-    const [kBal, kOwner] = await Promise.all([
-      provider.getBalance(keeper.target ?? keeper.address),
-      keeper.owner(),
-    ]);
-    console.log(`Address: ${keeper.target ?? keeper.address}`);
-    console.log(`Owner:   ${kOwner}`);
-    console.log(`Balance: ${ethers.formatEther(kBal)} ETH`);
-
-    /* Registered oracles ----------------------------------- */
-    console.log("\n=== Registered Oracles ===");
-    const events = await keeper.queryFilter(
-      keeper.filters.OracleRegistered(),
-      0,
-      "latest"
-    );
-
-    const seen = new Map();
-    events.forEach((e) => {
-      const { oracle, jobId } = e.args;
-      seen.set(`${oracle}-${jobId}`, { oracle, jobId });
-    });
-
-    if (seen.size === 0) {
-      console.log("No registered oracles.");
-    } else {
-      let active = 0;
-      for (const { oracle, jobId } of seen.values()) {
-        const info = await keeper.getOracleInfo(oracle, jobId);
-        if (info.isActive) {
-          console.log(`\nOracle: ${oracle}`);
-
-          const asciiId = bytes32ToAscii(jobId);
-          console.log(`JobID  (bytes32): ${jobId}`);
-          console.log(`JobID  (ascii) : ${asciiId}`);
-
-          console.log(`Scores:          ${info.qualityScore}/${info.timelinessScore}`);
-          try {
-            const classes = await keeper.getOracleClassesByKey(oracle, jobId);
-            console.log(`Classes:         ${classes}`);
-          } catch {}
-          active++;
-        }
-      }
-      if (active === 0) console.log("None of the registered oracles are active.");
-    }
-
-    /* Aggregator ------------------------------------------- */
-    console.log("\n=== ReputationAggregator ===");
-    const [
-      aggBal,
-      aggOwner,
-      pollCommit,
-      pollReveal,
-      resp,
-      cluster,
-      timeout,
-      maxFee,
-    ] = await Promise.all([
-      provider.getBalance(aggregator.target ?? aggregator.address),
-      aggregator.owner(),
-      aggregator.commitOraclesToPoll(),
-      aggregator.oraclesToPoll(),
-      aggregator.requiredResponses(),
-      aggregator.clusterSize(),
-      aggregator.responseTimeoutSeconds(),
-      aggregator.maxOracleFee(),
-    ]);
-
-    let linkAddr = "(n/a)";
-    try {
-      linkAddr = (await aggregator.getContractConfig()).linkAddr;
-    } catch {}
-
-    console.log(`Address:                  ${aggregator.target ?? aggregator.address}`);
-    console.log(`Owner:                    ${aggOwner}`);
-    console.log(`Oracles to Poll (commit): ${pollCommit}`);
-    console.log(`Oracles to Poll (reveal): ${pollReveal}`);
-    console.log(`Required Responses:       ${resp}`);
-    console.log(`Cluster Size:             ${cluster}`);
-    console.log(`Response Timeout:         ${timeout} seconds`);
-    console.log(`Max Oracle Fee:           ${ethers.formatEther(maxFee)} LINK`);
-    console.log(`LINK Token:               ${linkAddr}`);
-
-    /* Recent events (last 1000 blocks) --------------------- */
-    /*	  
-    const head = await provider.getBlockNumber();
-    const recent = await aggregator.queryFilter("*", Math.max(0, head - 1000), head);
-    console.log("\nRecent Aggregator Events:");
-    if (!recent.length) console.log("(none)");
-    recent.forEach((evt) => {
-      console.log(`\nEvent: ${evt.event ?? "(anonymous)"}`);
-      console.log("Args:", evt.args);
-      console.log(`Block: ${evt.blockNumber}  Tx: ${evt.transactionHash}`);
-    });
-    */
-
-    /* Gas price -------------------------------------------- */
-    const fee = await provider.getFeeData();
-    if (fee.gasPrice) {
-      console.log(`\nCurrent Gas Price: ${ethers.formatUnits(fee.gasPrice, "gwei")} gwei`);
-    } else {
-      console.log("\nCurrent Gas Price: (not provided by RPC)");
-    }
-
-    console.log("\nMonitoring completed successfully");
-    process.exit(0);
-  } catch (err) {
-    console.error("Error during monitoring:", err);
-    process.exit(1);
-  }
-})();
-
+module.exports = { monitor };
+if (require.main === module) main().then(() => process.exit(0)).catch((e) => { console.error(e.shortMessage || e.message || e); process.exit(1); });

@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
+# agg-history.sh: the history of one v2 round (events, slots, beacons, result).
+#   ./agg-history.sh <round number or bytes32 id> [network]
+# The aggregator is AGGREGATOR_ADDRESS, else the deployment record of the network.
 set -euo pipefail
-set -a; [ -f .env ] && source .env; set +a
-HARDHAT_NETWORK="${HARDHAT_NETWORK:-base_sepolia}" \
-node scripts/agg-history.js \
-  --aggregator 0x6a26f45D5BbFC3AEEd8De9bd2B8285b96554bC47 \
-  --aggid      "${1:-0x99c0235f1c034cd47c382d73acad2931fb7f54e46e879252b346a895c59aa85a}"
-
+[ -n "${1:-}" ] || { echo "usage: $0 <round number or bytes32 id> [network]" >&2; exit 1; }
+HARDHAT_NETWORK="${2:-${HARDHAT_NETWORK:-base_sepolia}}" node scripts/agg-history.js --aggid "$1"

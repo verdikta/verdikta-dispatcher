@@ -1,9 +1,6 @@
 #!/usr/bin/env bash
-# monitor.sh – Hardhat version
-
+# monitor.sh: the state of the v2 deployment (parameters, wiring, arbiters by status, class lists).
+#   ./monitor.sh [network]
 set -euo pipefail
-set -a; [ -f .env ] && source .env; set +a
-
-export NODE_NO_WARNINGS=1   # keep the warning-suppress flag
-npx hardhat run scripts/monitor-contracts.js --network "${HARDHAT_NETWORK:-base_sepolia}"
-
+export NODE_NO_WARNINGS=1
+npx hardhat run scripts/monitor-contracts.js --network "${1:-${HARDHAT_NETWORK:-base_sepolia}}"

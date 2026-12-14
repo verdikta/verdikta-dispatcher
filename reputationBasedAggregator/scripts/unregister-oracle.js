@@ -1,140 +1,70 @@
 #!/usr/bin/env node
-/*
-  scripts/unregister-oracle.js – Hardhat + ethers (Base Sepolia)
+/*  scripts/unregister-oracle.js
+    Take arbiters out of the v2 ReputationKeeper. Leaving takes two transactions, the unbonding
+    period apart (2 days by default, never less):
+      requestExit(key)    the arbiter is no longer selected; blocks and bans still apply
+      completeExit(key)   after exitAt: the remaining stake goes back to the operator's owner
+    For each arbiter the script sends whichever is due, so run it once, then again after the
+    unbonding period. The caller must be the operator's owner() or the keeper's owner. An arbiter
+    that returns later registers again and starts anew (starting scores, no offenses).
 
-  Hard-coded oracle + job IDs.  Removes each identity and reclaims the
-  100-wVDKA stake.
+    Without SEND=1 it only reports what it would do.
 
-  Run:
-    npx hardhat run scripts/unregister-oracle.js --network base_sepolia
+      ORACLE_ADDR=0x… JOB_IDS=<id>,<id> SEND=1 npx hardhat run scripts/unregister-oracle.js --network base_sepolia
+
+      ORACLE_ADDR + JOB_IDS   the arbiters (job ids as for register-oracle.js), or
+      KEYS                    their keeper keys, comma-separated
+      KEEPER_ADDRESS / AGGREGATOR_ADDRESS override the deployment record
 */
-
 require("dotenv").config();
 const hre = require("hardhat");
-const { ethers, deployments } = hre;
+const V2 = require("./lib/v2-ops");
 
-/* ------------------------------------------------------------------- */
-/* Constants                                                           */
-/* ------------------------------------------------------------------- */
-const ORACLE_ADDR = "0xcD98fbbeEF2234e6AaA7E0eA0895f14BeB06b4aD";
-const JOB_IDS = [
-"639f4810bf3543ccac0249b44f49d87d",
-"34281012a46b45a98f6db07d79f6c7d0",
-"60568680560b40538301f8a85d77a110",
-"cbcc6e32520e444f9c6dbff906dc2008",
-"75b40e14138b42abaf2ee306273805d7",
-"41efd4f85fd2451d99da15467d0ec4f5",
-"053fdd8194c5452895ee57e858bd2b2c",
-"d1eb055ce8c847d79d1996bebbab971f",
-"8cd27da50f384cfa9142c50ce429f6ed",
-"358a35ba97c640e285f24bfda5b925e8"
-];
-
-/* ------------------------------------------------------------------- */
-
-(async () => {
-  try {
-    console.log("Starting oracle deregistration on Base Sepolia…\n");
-
-    /* ----------------------------------------------------------------- */
-    /* Signer                                                            */
-    /* ----------------------------------------------------------------- */
-    const [signer] = await ethers.getSigners();
-    const caller   = await signer.getAddress();
-    console.log("Caller:", caller);
-
-    /* ----------------------------------------------------------------- */
-    /* Resolve keeper deployment                                         */
-    /* ----------------------------------------------------------------- */
-    const keeperInfo = await deployments.get("ReputationKeeper");
-    const keeper     = new ethers.Contract(
-      keeperInfo.address,
-      keeperInfo.abi,
-      signer
-    );
-
-    /* ----------------------------------------------------------------- */
-    /* Resolve wVDKA (deployment or env)                                 */
-    /* ----------------------------------------------------------------- */
-    let vdkaInfo;
-    try {
-      vdkaInfo = await deployments.get("WrappedVerdiktaToken");
-    } catch {
-      const addr = process.env.WRAPPED_VERDIKTA_TOKEN_BASE_SEPOLIA;
-      if (!addr)
-        throw new Error("WrappedVerdiktaToken not deployed and env var missing");
-      vdkaInfo = {
-        address: addr,
-        abi: [
-          "function balanceOf(address) view returns (uint256)",
-          "function transfer(address,uint256) returns (bool)",
-        ],
-      };
+async function unregisterArbiters({ keeper, provider }, { keys, send = false, log = console.log }) {
+  const { ethers } = hre;
+  const done = [];
+  for (const key of keys) {
+    const a = await keeper.getArbiter(key);
+    const f = Number(a.flags);
+    const now = BigInt((await provider.getBlock("latest")).timestamp);
+    let action = null;
+    if (!(f & 1)) log(`${key}: not registered${f & 4 ? " (banned: its record stays)" : ""}`);
+    else if (!(f & 8)) action = "requestExit";
+    else if (now >= a.exitAt) action = "completeExit";
+    else log(`${key}: exiting; completeExit is allowed in ${a.exitAt - now} s (${new Date(Number(a.exitAt) * 1000).toISOString()})`);
+    if (!action) { done.push({ key, action: null }); continue; }
+    if (!send) {
+      log(`${key}: would send ${action}${action === "completeExit" ? ` (stake ${ethers.formatEther(a.stake)} wVDKA returns to the operator's owner)` : ""}`);
+      done.push({ key, action, sent: false });
+      continue;
     }
-    const verdikta = new ethers.Contract(
-      vdkaInfo.address,
-      vdkaInfo.abi,
-      signer
-    );
-
-    /* ----------------------------------------------------------------- */
-    /* Auth check: caller must be keeper owner or oracle owner           */
-    /* ----------------------------------------------------------------- */
-    const keeperOwner = await keeper.owner();
-
-    const MIN_OWNER_ABI = [
-      "function owner() view returns (address)",
-    ];
-    const oracleOwner = await new ethers.Contract(
-      ORACLE_ADDR,
-      MIN_OWNER_ABI,
-      signer
-    ).owner();
-
-    if (
-      caller.toLowerCase() !== keeperOwner.toLowerCase() &&
-      caller.toLowerCase() !== oracleOwner.toLowerCase()
-    ) {
-      throw new Error("Caller must be keeper owner or oracle owner");
-    }
-
-    /* ----------------------------------------------------------------- */
-    /* Balance before                                                    */
-    /* ----------------------------------------------------------------- */
-    const balBefore = await verdikta.balanceOf(caller);
-    console.log("Initial wVDKA balance:", ethers.formatEther(balBefore));
-
-    /* ----------------------------------------------------------------- */
-    /* Deregister each job ID                                            */
-    /* ----------------------------------------------------------------- */
-    let idx = 0;
-    for (const jobStr of JOB_IDS) {
-      idx++;
-      const jobId = ethers.hexlify(ethers.toUtf8Bytes(jobStr)).padEnd(66, "0");
-      console.log(`\nJob ${idx}: ${jobStr} → ${jobId}`);
-
-      const info = await keeper.getOracleInfo(ORACLE_ADDR, jobId);
-      if (!info.isActive) {
-        console.log("Not active – skipping");
-        continue;
-      }
-
-      console.log("Calling deregisterOracle…");
-      const tx = await keeper.deregisterOracle(ORACLE_ADDR, jobId);
-      await tx.wait();
-      console.log("✓ Deregistered (tx:", tx.hash, ")");
-    }
-
-    /* ----------------------------------------------------------------- */
-    /* Balance after                                                     */
-    /* ----------------------------------------------------------------- */
-    const balAfter = await verdikta.balanceOf(caller);
-    console.log("\nFinal wVDKA balance:", ethers.formatEther(balAfter));
-    console.log("Deregistration complete.");
-    process.exit(0);
-  } catch (err) {
-    console.error("Error during deregistration:", err);
-    process.exit(1);
+    const { receipt: r } = await V2.send(keeper, action, [key]);
+    if (action === "requestExit") {
+      const exitAt = (await keeper.getArbiter(key)).exitAt;
+      log(`${key}: requestExit ${r.hash}; run again after ${new Date(Number(exitAt) * 1000).toISOString()} to complete`);
+    } else log(`${key}: completeExit ${r.hash}; ${ethers.formatEther(a.stake)} wVDKA returned`);
+    done.push({ key, action, sent: true });
   }
-})();
+  if (!send && done.some((d) => d.action)) log("Nothing was sent: set SEND=1 to send.");
+  return done;
+}
 
+async function main() {
+  const { ethers } = hre;
+  const [signer] = await ethers.getSigners();
+  if (!signer) throw new Error("No signer: set PRIVATE_KEY");
+  const ctx = await V2.connect(hre, { signer });
+  const list = (s) => (s || "").split(",").map((x) => x.trim()).filter(Boolean);
+  let keys = list(process.env.KEYS);
+  if (!keys.length) {
+    const oracle = process.env.ORACLE_ADDR;
+    if (!ethers.isAddress(oracle || "")) throw new Error("Set KEYS, or ORACLE_ADDR and JOB_IDS");
+    for (const j of list(process.env.JOB_IDS)) keys.push(await ctx.keeper.keyOf(oracle, V2.toJobId(ethers, j)));
+  }
+  if (!keys.length) throw new Error("No arbiters named: set KEYS, or ORACLE_ADDR and JOB_IDS");
+  console.log(`network ${hre.network.name}, keeper ${await ctx.keeper.getAddress()}, caller ${signer.address}`);
+  await unregisterArbiters(ctx, { keys, send: process.env.SEND === "1" });
+}
+
+module.exports = { unregisterArbiters };
+if (require.main === module) main().then(() => process.exit(0)).catch((e) => { console.error(e.shortMessage || e.message || e); process.exit(1); });

@@ -34,7 +34,7 @@ line says otherwise; fewer runs can cost somewhat more per call, so re-run `gas.
 relying on a tight figure. The gas budgets in the tests still pass.
 
 `hardhat.config.js` loads the deploy secrets like v1's config does. The tests use only the in-process
-network. `deploy.sh` runs the same three tags against `NET` (default `base_sepolia`).
+network (`./test.sh`). `deploy.sh` runs the same three tags against `NET` (default `base_sepolia`).
 
 Tests:
 - `size.test.js`: EIP-170 / 3860 limits.
@@ -67,6 +67,10 @@ Tests:
     only and same-block ties, the missed quorum and how cheap withholding is;
   - the pool shortage, a jury shortage after the stage, owner changes mid-round, the requester's
     priority, cancel, and a full round with solvency.
+- `scripts.ops.test.js`: the operations scripts (`single-query`, `simultaneous-tests`, `refund`,
+  `register-oracle`, `unregister-oracle`, `monitor-contracts`, `oracle-poller`, `agg-history`,
+  `verify-all`) and `scripts/lib/v2-ops.js`: each step of a round found as it falls due, a failed
+  round settled and refunded, registration with and without a chain head, the two-step exit.
 - `gas.test.js`: full rounds for item 15's Small, Medium, Large and Jumbo (with and without beacons,
   with one-number answers, and with 20-outcome answers) against a 300-arbiter pool, the per-tx cap, and selection cost against pool size.
 

@@ -181,26 +181,41 @@ Behaviour BountyEscrow must allow for:
 `deploy/` is ported and tested on the in-process network (`npx hardhat deploy --tags
 aggregator,keeper,config`). The Python analysis scripts do not touch the contracts.
 
-**Run against the live v1 contracts from a checkout of the tag, not from this folder.** Scripts that
-use `ethers.getContractAt("ReputationAggregator", …)` now get the v2 ABI.
+The operations scripts the shell wrappers run were ported on 2026-12-14 and are tested in
+`test/scripts.ops.test.js`; the two that send requests were also run on Base Sepolia (class 128
+and 717, with and without beacons). They share `scripts/lib/v2-ops.js`, and find the contracts
+from `AGGREGATOR_ADDRESS`, else `deployments/<network>/`. **To work with the live v1 contracts, use
+a checkout of the `aggregator-v0.1.0` tag, not this folder.**
 
-| Script | v1 calls it depends on | v2 replacement |
+| Script (wrapper) | Status | What it does in v2 |
 |---|---|---|
-| `register-oracle(-cl).js` | `registerOracle`, `getOracleInfo` | `registerArbiter` with a chain head, `getArbiter(key)` |
-| `unregister-oracle*.js` | `deregisterOracle` | `requestExit`, then `completeExit` after the unbonding period (2 days) |
-| `reset-oracle.js`, `reset-reputations-cl.js` | `resetAllReputations` | none (no reset in v2) |
-| `oracle-poller(-cl).js`, `arbiter-stats.js` | `registeredOracles`, `getRegisteredOraclesCount`, `getOracleInfo`, `getOracleClasses` | the `ArbiterRegistered` events, `classSize(cls)`, `getArbiter(key)` |
-| `arbiter-noise.js` | **ported to v2** (`test/scripts.v2.test.js`) | `collect` finds rounds by `BasePayment`/`CommitPhaseComplete`, reads `getSlot`/`getJury`, computes the reveal request ids (`scripts/lib/v2-reveal.js`), checks reveals against the v2 commit and takes classes from `keeper().arbiterClasses(key)`; `analyze` models the jury's P-of-N cluster and still reads v1 data files |
-| `monitor-contracts(-cl).js`, `agg-history.js` | `getContractConfig`, `oraclesToPoll`, `getAggregationStatus`, v1 events | `getJury(aggId)` per round, `maxJury()`/`maxTimeout()`/`tPlus()`, `getRoundInfo`, v2 events |
-| `single-query.js`, `simultaneous-tests.js` | 7-argument request, `maxTotalFee(fee)` | 10-argument request (with the jury), `maxTotalFee(fee, floor, flag, K, P)`, then `drawJury` at B+2 (twice with beacons) and `promote` after the commit phase closes |
-| `refund.js` | `finalizeEvaluationTimeout`, `getAggregationStatus` | `settle`, `getRoundInfo` |
-| `configure-contracts.js`, `deploy_just_aggregator.js` | `approveContract`, `setConfig(5 args)`, `setMaxOracleFee` | `setApproved`, `setLimits`, `setParams`, `setContracts` (or `deploy/`) |
-| `reveal-forensics.js` | **ported to v2** (`test/scripts.v2.test.js`) | v2 ignores bad replies silently, so the script decodes each operator's fulfil calldata and replays the aggregator's checks (deadline, phase, slot flags, score count, cid length, `cid:salt` format, commit hash), for commits and reveals, and compares its verdicts with `CommitReceived`/`RevealReceived` |
-| `transfer-ownership.js`, `whoami.js`, `check-*.js`, `approve-link.js`, `withdraw-link-from-oracle.js`, `fork-base-sepolia.js`, `estimate-deploy-cost.js`, `show-gas.js` | none of the changed calls | check before use |
+| `single-query.js` (`single-query.sh`) | **ported** | The 10-argument request with its jury, then `drawJury` at B+2 (twice with beacons), `closeCommits` and `promote` if nobody else sends them, and `settle` after the deadline. Settings by environment: `CLASS`, `JURY`, `BEACONS`, `CID`, `MAX_FEE`, `MIN_FEE` |
+| `simultaneous-tests.js` (`simultaneous-tests.sh`, `-loop.sh`) | **ported** | `NUM_QUERIES` rounds at once, driven the same way; a round with no result is diagnosed from its slots (no commit, no reveal) |
+| `refund.js` (`refund.sh`) | **ported** | `settle(aggId)` if the round is due, then `withdrawEth()` |
+| `register-oracle.js` (`register-oracle.sh`) | **ported** | `registerArbiter` per job id, with a head of 0 unless `CHAIN_HEADS` is given. A node normally registers itself with the arbiter repository's installer, which keeps the hash chains |
+| `unregister-oracle.js` (`unregister-oracle.sh`) | **ported** | `requestExit`, then `completeExit` after the unbonding period (2 days): whichever is due. Reports only, unless `SEND=1` |
+| `monitor-contracts.js` (`monitor.sh`) | **ported** | The aggregator's, keeper's and `JuryBeacons`' parameters, their wiring, the arbiters by status and each class's list |
+| `oracle-poller.js` (`oracle-poller.sh`) | **ported** | Every arbiter (from the `ArbiterRegistered` events): status, scores, fee, stake, health call |
+| `agg-history.js` (`agg-history.sh`) | **ported** | One round: `getRoundInfo`, `getJury`, its events in order, every slot, its beacons, the result |
+| `verify-all.js` (`verify.sh`) | **new** | Verifies all six contracts from the deployment records, the keeper's lens and the linked libraries included |
+| `reveal-forensics.js` | **ported** (`test/scripts.v2.test.js`) | v2 ignores bad replies silently, so the script decodes each operator's fulfil calldata and replays the aggregator's checks (deadline, phase, slot flags, score count, cid length, `cid:salt` format, commit hash), for commits and reveals, and compares its verdicts with `CommitReceived`/`RevealReceived` |
+| `arbiter-noise.js` | **ported** (`test/scripts.v2.test.js`) | `collect` finds rounds by `BasePayment`/`CommitPhaseComplete`, reads `getSlot`/`getJury`, computes the reveal request ids (`scripts/lib/v2-reveal.js`), checks reveals against the v2 commit and takes classes from `keeper().arbiterClasses(key)`; `analyze` models the jury's P-of-N cluster and still reads v1 data files |
+| `tidy-classes.js` | v2 | The class lists' health; evicts and compacts with `--send` |
+| `register-oracle-cl.js`, `unregister-oracle*-cl.js`, `oracle-poller-cl.js`, `monitor-contracts-cl.js`, `reset-reputations-cl.js` | **v1, not ported** | `registerOracle`, `deregisterOracle`, `getOracleInfo`, `resetAllReputations` (v2 has no reset): use the scripts above |
+| `arbiter-stats.js` | **v1, not ported** | `registeredOracles`, `getRegisteredOraclesCount`, `getOracleInfo`, `getOracleClasses`: in v2 the `ArbiterRegistered` events, `classSize(cls)`, `getArbiter(key)` |
+| `configure-contracts.js` | **v1, not ported** | `approveContract`, `setConfig`, `setMaxOracleFee`: in v2 `setApproved`, `setLimits`, `setParams`, `setContracts`, which `deploy/` sends |
+| `estimate-deploy-cost.js` | **stale** | Links only `AggregatorLib` and leaves out `ScoringLib`, the lens and `JuryBeacons` |
+| `transfer-ownership.js`, `whoami.js`, `check-*.js`, `withdraw-link-from-oracle.js`, `fork-base-sepolia.js`, `show-gas.js` | none of the changed calls | check before use |
 
-The shell wrappers call these scripts. `deploy.sh` runs `deploy/` and works, but
-`deploy_aggregatorOnly.sh` runs `deploy_just_aggregator.js`, which is v1. `size-contracts.sh` and
-`verify.sh` read artifacts by name and omit `JuryBeacons` and the libraries.
+Removed on 2026-12-14, with their wrappers (v1's copies are under the tag): `approve-link.js`
+(requesters pay in ETH), `reset-oracle.js` (no reset in v2), `deploy_just_aggregator.js` /
+`deploy_aggregatorOnly.sh` and `deploy_keeperOnly.sh` (the keeper and the aggregator deploy
+together, and `deploy/02_keeper.js` refuses to rewire a live aggregator), and `remake_all.sh`.
+
+The other wrappers: `deploy.sh` runs `deploy/`; `test.sh` runs the suite on the in-process network
+(it used to pass `--network base_sepolia`); `size-contracts.sh` prints all six contracts against the
+size limits; `check_deployer.sh`, `console.sh`, `show-gas.sh` and `flatten.sh` (the aggregator only)
+are unchanged.
 
 ## Removed from v1 (no v2 equivalent)
 

@@ -1,80 +1,58 @@
 #!/usr/bin/env node
-require('dotenv').config();
-const hre = require('hardhat');
-const { ethers } = hre;
+/*  scripts/single-query.js
+    One v2 round, from the request to its result: sends requestAIEvaluationWithApproval, then
+    drawJury (twice with beacons) and, if the arbiters leave them, closeCommits and promote; settles
+    the round if it passes its deadline with no result. The caller pays the prepayment (less any
+    ethOwed credit) and earns the draw reward.
 
-/* ─── config ─────────────────────────────────────────────────────────── */
-// ETH-funded ReputationAggregator, per network (override with AGG env var).
-const AGG   = process.env.AGG || (hre.network.name === 'base'
-  ? '0xd8F38bCBEE43bE3bd31655a563f20c9B3e67142a'      // Base mainnet
-  : '0xe8a385E473EA710c5a88Cc72681a16a26fe380e4');    // Base Sepolia
-// Must resolve to a REAL Verdikta query archive (zip with manifest.json + primary file,
-// "query" >= 10 chars), else the arbiter's AI backend returns HTTP 500 and the round never
-// commits. Default below is a known-good test query ("The sky is blue." -> True/False).
-const CID   = process.env.CID || 'Qma8vc6pEHEgFQkjS6qZbK4Ue8S7SkdhQ6eqLV2hcrDD53';
-const JOB   = 128;
-const ALPHA = 500;
-// ETH-denominated (wei). Request ceiling must be >= the arbiters' fee (0.00002 ETH on
-// Base and Base Sepolia on 2026-11-22; read it from the keeper's getOracleInfo)
-// and <= the aggregator's maxOracleFee (0.0004 ETH); base cost must be < the ceiling.
-const FEE   = 150_000_000_000_000n;   // 1.5e14 wei = 0.00015 ETH requested ceiling
-const BASE  = 8_000_000_000n;         // 8e9 wei estimated base cost
-const SCALE = 5;
-const GAS   = 6_000_000n;     // fallback gasLimit if estimation fails (request is ~3.1M and grows with the registry)
-const DELAY = 20_000;   // poll every 20 s
-/* ────────────────────────────────────────────────────────────────────── */
+      npx hardhat run scripts/single-query.js --network base_sepolia      (or ./single-query.sh)
 
-(async () => {
-  const [signer] = await ethers.getSigners();
-  const abi = (await hre.artifacts.readArtifact('ReputationAggregator')).abi;
-  const agg = new ethers.Contract(AGG, abi, signer);
+    Settings, by environment variable:
+      AGGREGATOR_ADDRESS  default: deployments/<network>/ReputationAggregator.json
+      CLASS      arbiter class (128)
+      JURY       small | medium | large | jumbo | K/M/N/P[/timeout]   (small: 6/5/4/3/900)
+      BEACONS    1 or 0 (default: on for a jumbo-sized jury, as in the bounty program)
+      CID        the query archive, comma-separated for several ("The sky is blue." test query)
+      MAX_FEE    fee ceiling per arbiter in ETH (0.00008); MIN_FEE floor (0)
+      BASE_COST  estimated base cost in ETH (0.000000008); SCALE (5); ALPHA (500); ADDENDUM
+*/
+require("dotenv").config();
+const hre = require("hardhat");
+const V2 = require("./lib/v2-ops");
 
-  /* Fund-from-credit (docs section 4.5): draw on any existing ethOwed credit first and
-     only attach the shortfall as msg.value. If your credit already covers a full round,
-     value = 0 and the round is paid entirely from your reserve. */
-  const required   = await agg.maxTotalFee(FEE);
-  const credit     = await agg.ethOwed(signer.address);
-  const fromCredit = credit < required ? credit : required;
-  const value      = required - fromCredit;
-  console.log(`required ${required} wei | credit ${credit} wei | drawing ${fromCredit} from credit | attaching value ${value} wei`);
-
-  /* send request — native ETH rides along as msg.value; no LINK approval needed.
-     Estimate gas per-call (+50% headroom): the request cost scales with the oracle-registry
-     size and the randomized selection, so a fixed cap goes stale. Fall back to GAS if the
-     estimate call itself fails. */
-  let gasLimit;
-  try {
-    const est = await agg.requestAIEvaluationWithApproval.estimateGas(
-      [CID], '', ALPHA, FEE, BASE, SCALE, JOB, { value }
-    );
-    gasLimit = (est * 150n) / 100n;
-  } catch {
-    gasLimit = GAS;
+async function singleQuery({ agg, keeper, beacons, provider }, p, { log = console.log, driveOpts = {} } = {}) {
+  const { ethers } = hre;
+  const j = p.jury;
+  log(`class ${p.cls}, jury ${j.K}/${j.M}/${j.N}/${j.P}, timeout ${j.timeout} s, beacons ${p.beacons ? "on" : "off"}`);
+  const eligible = await keeper.eligibleCount(p.cls, p.maxFee);
+  log(`eligible arbiters at this fee ceiling: ${eligible}${eligible < BigInt(j.K) ? `  (fewer than K = ${j.K}: arbiters will hold several seats)` : ""}`);
+  if (eligible === 0n) throw new Error(`No arbiter of class ${p.cls} is eligible at a ceiling of ${ethers.formatEther(p.maxFee)} ETH`);
+  const required = await V2.quote(agg, p);
+  const { aggId, tx, receipt, value } = await V2.sendRequest(agg, p);
+  log(`prepayment ${ethers.formatEther(required)} ETH (${ethers.formatEther(value)} sent, the rest from credit)`);
+  log(`request ${tx.hash} in block ${receipt.blockNumber}, round ${BigInt(aggId)} (${aggId})`);
+  const res = (await V2.driveRounds({ agg, beacons, provider }, [{ aggId, fromBlock: receipt.blockNumber }], { log, ...driveOpts })).get(aggId);
+  if (res.ok) {
+    log(`\nscores: ${res.scores.join(", ")}`);
+    log(`justification CIDs: ${res.justifications}`);
+    log(`result after ${res.seconds} s`);
+  } else {
+    const s = await V2.slotSummary(agg, aggId);
+    log(`\nNo result: the round is ${V2.phaseName(res.phase)}${res.timedOut ? " (gave up waiting)" : ""}.`);
+    log(`commits ${s.committed}/${s.jury.K}, promoted ${s.promoted}/${s.jury.M}, reveals ${s.revealed} (needs ${s.jury.N})`);
   }
-  console.log(`gasLimit ${gasLimit}`);
-  const tx = await agg.requestAIEvaluationWithApproval(
-    [CID], '', ALPHA, FEE, BASE, SCALE, JOB, { value, gasLimit }
-  );
-  console.log('tx:', tx.hash);
-  const rcpt   = await tx.wait();
-  const aggId  = rcpt.logs
-    .map(l => { try { return agg.interface.parseLog(l); } catch {} })
-    .find(l => l?.name === 'RequestAIEvaluation').args.aggRequestId;
-  console.log('aggId:', aggId);
+  return { aggId, ...res };
+}
 
-  /* poll until done */
-  while (true) {
-    const [scores, justif, has] = await agg.getEvaluation(aggId);
-    if (has && scores.length) {
-      console.log('scores:', scores.map(s => s.toString()).join(', '));
-      console.log('justifications CID:', justif);
-      break;
-    }
-    if (await agg.isFailed(aggId)) {
-      console.log('request failed');
-      break;
-    }
-    await new Promise(r => setTimeout(r, DELAY));
-  }
-})();
+async function main() {
+  const [signer] = await hre.ethers.getSigners();
+  if (!signer) throw new Error("No signer: set PRIVATE_KEY");
+  const ctx = await V2.connect(hre, { signer });
+  if (!ctx.agg) throw new Error("No aggregator: set AGGREGATOR_ADDRESS");
+  console.log(`network ${hre.network.name}, aggregator ${await ctx.agg.getAddress()}, caller ${signer.address}`);
+  const r = await singleQuery(ctx, V2.requestParams(hre.ethers));
+  if (!r.ok) process.exitCode = 1;
+}
 
+module.exports = { singleQuery };
+if (require.main === module) main().catch((e) => { console.error(e.shortMessage || e.message || e); process.exit(1); });

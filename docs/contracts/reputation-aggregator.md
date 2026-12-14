@@ -689,7 +689,7 @@ class VerdiktaDispatcher {
 }
 ```
 
-The repository's scripts that drive a v2 round, such as `single-query.js` and `refund.js`, are still being ported: [`MIGRATION.md`](https://github.com/verdikta/verdikta-dispatcher/blob/beacon/reputationBasedAggregator/MIGRATION.md#scripts-in-this-folder) lists each one and its v2 calls. The tests in `reputationBasedAggregator/test/` (`round.js` and `aggregator.flow.test.js`) drive full rounds.
+The repository's scripts drive a v2 round from the request to its result: `single-query.js` for one round and `simultaneous-tests.js` for several, with `refund.js` to settle a round past its deadline and withdraw. [`MIGRATION.md`](https://github.com/verdikta/verdikta-dispatcher/blob/beacon/reputationBasedAggregator/MIGRATION.md#scripts-in-this-folder) lists every script and its v2 calls. The tests in `reputationBasedAggregator/test/` (`round.js` and `aggregator.flow.test.js`) drive full rounds.
 
 ## Scoring and Aggregation
 

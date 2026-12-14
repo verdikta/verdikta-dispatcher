@@ -1,144 +1,59 @@
 #!/usr/bin/env node
-/*
-  scripts/oracle-poller.js  – Hardhat + ethers
+/*  scripts/oracle-poller.js
+    Every arbiter of a v2 ReputationKeeper: operator, job id, classes, status, scores, fee, stake
+    and its health call. Read-only; needs no key.
 
-  • If you pass --aggregator (-a) the keeper address is read from that
-    contract. Otherwise the keeper address is taken from hardhat-deploy
-    artefacts (mimics Truffle’s .deployed()).
+      npx hardhat run scripts/oracle-poller.js --network base_sepolia         (or ./oracle-poller.sh)
 
-  Examples
-  --------
-  # With an explicit aggregator address
-  npx hardhat run scripts/oracle-poller.js --network base_sepolia \
-    --aggregator 0xbabE69DdF8CBbe63fEDB6f49904efB35522667Af
+    Status is one of: active, frozen (an unanswered health call: left out of selection until it
+    answers), frozen (resync), paused, blocked (until the time shown), understaked, exiting,
+    banned, removed.
 
-  # Using the keeper from deployments (no flags)
-  npx hardhat run scripts/oracle-poller.js --network base_sepolia
+      ORACLE_ADDR  only this operator's arbiters
+      CLASS        only arbiters of this class
+      ALL=1        also list arbiters that have left
+      AGGREGATOR_ADDRESS / KEEPER_ADDRESS override the deployment record; FROM_BLOCK starts the scan
 */
-
 require("dotenv").config();
-const hre   = require("hardhat");
-const { ethers, deployments } = hre;
-const yargs = require("yargs/yargs");
-const { hideBin } = require("yargs/helpers");
+const hre = require("hardhat");
+const V2 = require("./lib/v2-ops");
 
-/* ------------------------------ ABIs ---------------------------------- */
-const AggregatorABI = [
-  "function reputationKeeper() view returns (address)"
-];
-
-const minimalOwnerABI = [
-  "function owner() view returns (address)"
-];
-
-/* ------------------------------ Helpers ------------------------------- */
-const bytes32ToAscii = (b32) =>
-  // decode & strip trailing nulls
-  ethers.toUtf8String(b32).replace(/\0+$/, "");
-
-/* --------------------------------------------------------------------- */
-(async () => {
-  try {
-    const argv = yargs(hideBin(process.argv))
-      .option("aggregator", {
-        alias: "a",
-        type: "string",
-        describe: "ReputationAggregator contract address"
-      })
-      .strict().argv;
-
-    const provider = ethers.provider;
-
-    /* Resolve keeper address ------------------------------------------ */
-    let keeperAddr;
-    if (argv.aggregator) {
-      console.log(`Looking up ReputationKeeper via Aggregator ${argv.aggregator} …`);
-      const agg = new ethers.Contract(argv.aggregator, AggregatorABI, provider);
-      keeperAddr = await agg.reputationKeeper();
-    } else {
-      const info  = await deployments.get("ReputationKeeper");
-      keeperAddr  = info.address;
-      console.log("ReputationKeeper from artefacts:", keeperAddr);
-    }
-
-    /* Keeper instance -------------------------------------------------- */
-    const keeperInfo = await deployments.get("ReputationKeeper");
-    const keeper     = new ethers.Contract(keeperAddr, keeperInfo.abi, provider);
-
-    console.log(`Connected to ReputationKeeper at ${keeperAddr}`);
-
-    /* Scan the public registeredOracles array ------------------------- */
-    const found = [];
-    for (let i = 0; i < 100; i++) {
-      try {
-        const { oracle, jobId } = await keeper.registeredOracles(i);
-        if (oracle !== ethers.ZeroAddress) {
-          const info = await keeper.getOracleInfo(oracle, jobId);
-          let recentScores = [];
-          try {
-            recentScores = await keeper.getRecentScores(oracle, jobId);
-          } catch (err) {
-            console.log(`Warning: Could not fetch score history for oracle ${oracle}: ${err.message}`);
-          }
-          found.push({ oracle, jobId, info, recentScores });
-        }
-      } catch { break; } // reached past-end
-    }
-
-    if (!found.length) {
-      console.log("\nNo oracles found.\nTo register one:\n  – hold 100 wVDKA\n  – call registerOracle()");
-      return;
-    }
-
-    console.log(`\nFound ${found.length} oracle(s):`);
-    let n = 1;
-    for (const { oracle, jobId, info, recentScores } of found) {
-      console.log(`\nOracle ${n++}`);
-      console.log(`Operator Address:   ${oracle}`);
-      console.log(`Active:             ${info.isActive}`);
-      console.log(`Quality Score:      ${info.qualityScore}`);
-      console.log(`Timeliness Score:   ${info.timelinessScore}`);
-      console.log(`Call Count:         ${info.callCount}`);
-      console.log(`Locked Until:       ${info.lockedUntil}`);
-      console.log(`Blocked:            ${info.blocked}`);
-
-      /* ---- job-id in both representations ---- */
-      console.log(`JobID  (bytes32):   ${jobId}`);
-      console.log(`JobID  (ascii) :    ${bytes32ToAscii(jobId)}`);
-
-      /* Capability classes */
-      try {
-        const classes = await keeper.getOracleClassesByKey(oracle, jobId);
-        console.log(`Classes:            ${classes}`);
-      } catch { console.log("Classes:            n/a"); }
-
-      console.log(`Fee:                ${info.fee}`);
-
-      /* Oracle owner --------------------------------------------------- */
-      let owner;
-      try {
-        owner = await new ethers.Contract(oracle, minimalOwnerABI, provider).owner();
-      } catch { owner = "(couldn’t fetch)"; }
-      console.log(`Owner Address:      ${owner}`);
-
-      /* Score History -------------------------------------------------- */
-      if (recentScores && recentScores.length > 0) {
-        console.log(`\nScore History (${recentScores.length} records):`);
-        console.log(`${'Index'.padEnd(8)} ${'Quality'.padEnd(12)} ${'Timeliness'.padEnd(12)}`);
-        console.log(`${'-----'.padEnd(8)} ${'-------'.padEnd(12)} ${'----------'.padEnd(12)}`);
-        
-        recentScores.forEach((scoreRecord, index) => {
-          const quality = scoreRecord.qualityScore.toString();
-          const timeliness = scoreRecord.timelinessScore.toString();
-          console.log(`${(index + 1).toString().padEnd(8)} ${quality.padEnd(12)} ${timeliness.padEnd(12)}`);
-        });
-      } else {
-        console.log(`\nScore History:      No historical scores available`);
-      }
-    }
-  } catch (err) {
-    console.error("Error:", err);
-    process.exit(1);
+async function poll(ctx, { oracle, cls, all = false, log = console.log } = {}) {
+  const { ethers } = hre;
+  const { keeper, provider } = ctx;
+  const now = (await provider.getBlock("latest")).timestamp;
+  const ago = (t) => (t ? `${now - t} s ago` : "never");
+  let entries = await V2.arbiterKeys(keeper, provider, ctx.fromBlock);
+  if (oracle) entries = entries.filter((e) => e.oracle.toLowerCase() === oracle.toLowerCase());
+  const arbiters = [];
+  for (const e of entries) {
+    const a = await V2.readArbiter(keeper, e, now);
+    if (!all && a.status === "removed") continue;
+    if (cls != null && !a.classes.includes(String(cls))) continue;
+    arbiters.push(a);
   }
-})();
+  if (!arbiters.length) log("No arbiters found.");
+  for (const a of arbiters) {
+    log(`${a.key}`);
+    log(`  operator ${a.oracle}, job ${V2.jobIdText(ethers, a.jobId)}, classes ${a.classes.join(", ") || "-"}`);
+    log(`  ${a.status.toUpperCase()}${a.status === "blocked" ? ` until ${new Date(a.blockedUntil * 1000).toISOString()}` : ""}` +
+      `${a.status === "exiting" ? `, exit allowed from ${new Date(a.exitAt * 1000).toISOString()}` : ""}` +
+      `${a.listed ? "" : " (not on its class lists)"}; quality ${a.quality}, timeliness ${a.timeliness}, offenses ${a.offenses}`);
+    log(`  fee ${ethers.formatEther(a.fee)} ETH, stake ${ethers.formatEther(a.stake)} wVDKA`);
+    log(`  health: ${a.callPending ? `CALL PENDING, sent ${ago(a.callSentAt)}` : `no call pending; last sent ${ago(a.callSentAt)}`}, last answered ${ago(a.callAnsweredAt)}` +
+      (a.head === ethers.ZeroHash ? "; no chain head yet" : ""));
+  }
+  const by = {};
+  for (const a of arbiters) by[a.status] = (by[a.status] || 0) + 1;
+  if (arbiters.length) log(`\n${arbiters.length} arbiter(s): ${Object.entries(by).map(([s, n]) => `${n} ${s}`).join(", ")}`);
+  return arbiters;
+}
 
+async function main() {
+  const ctx = await V2.connect(hre);
+  console.log(`network ${hre.network.name}, keeper ${await ctx.keeper.getAddress()}\n`);
+  await poll(ctx, { oracle: process.env.ORACLE_ADDR, cls: process.env.CLASS, all: process.env.ALL === "1" });
+}
+
+module.exports = { poll };
+if (require.main === module) main().then(() => process.exit(0)).catch((e) => { console.error(e.shortMessage || e.message || e); process.exit(1); });
