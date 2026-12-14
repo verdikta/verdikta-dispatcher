@@ -208,6 +208,40 @@ describe("v2 operations scripts", function () {
     });
   });
 
+  describe("single-query.js: taking up a round", () => {
+    it("drives a round whose draw was never sent, and reports one that is already over", async () => {
+      const { resumeRound } = require("../scripts/single-query");
+      const a = agg.connect(requester);
+      const open = await drv.requestOnly();
+      await mine(2);
+      const provider = new Proxy(ethers.provider, {
+        get: (t, k) => (k === "getBlockNumber" ? async () => { await time.increase(400); return t.getBlockNumber(); } : Reflect.get(t, k)),
+      });
+      const r = await resumeRound({ agg: a, beacons, provider }, BigInt(open.aggId).toString(), { log, driveOpts: { pollMs: 1, maxMs: 20_000 } });
+      expect(r.steps[0]).to.equal("drawJury");                          // nobody answers here, so it ends failed
+      expect(r).to.include({ ok: false, failed: true, phase: V2.PH.FAILED });
+      expect(text()).to.match(/round 1: awaiting the draw; jury 6\/5\/4\/3/).and.to.match(/No result: the round is failed/);
+
+      lines.length = 0;
+      const done = await drv.fullRound();
+      const again = await resumeRound({ agg: a, beacons, provider: ethers.provider }, done.aggId, { log, driveOpts: { pollMs: 1, maxMs: 50 } });
+      expect(again).to.include({ ok: true, phase: V2.PH.SETTLED });
+      expect(again.steps).to.deep.equal([]);
+      expect(text()).to.match(/scores: \d+, \d+/);
+      // a round nobody sealed within the block-hash history can only be cancelled: it says so and sends nothing
+      const lost = await drv.requestOnly();
+      await mine(8200);
+      lines.length = 0;
+      const dead = await resumeRound({ agg: a, beacons, provider: ethers.provider }, lost.aggId, { log });
+      expect(dead).to.include({ ok: false, undrawable: true, phase: V2.PH.DRAW });
+      expect(text()).to.match(/can never be drawn: its seed was never sealed/);
+      expect(Number((await agg.getRoundInfo(lost.aggId)).phase)).to.equal(V2.PH.DRAW);
+      let err;
+      try { await resumeRound({ agg: a, beacons, provider: ethers.provider }, "99", { log }); } catch (e) { err = e; }
+      expect(err.message).to.match(/Round 99 does not exist/);
+    });
+  });
+
   describe("refund.js", () => {
     it("settles a failed round that is due and withdraws the requester's credit", async () => {
       const a = agg.connect(requester);

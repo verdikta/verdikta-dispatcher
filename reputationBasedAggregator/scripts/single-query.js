@@ -7,6 +7,10 @@
 
       npx hardhat run scripts/single-query.js --network base_sepolia      (or ./single-query.sh)
 
+    With AGG_ID (a round number or its bytes32 id) it sends no request and takes up that round
+    where it stands: a round whose draw was never sent, or one left half way by a script that
+    stopped. Anyone may send a round's steps, so it need not be the caller's round.
+
     Settings, by environment variable:
       AGGREGATOR_ADDRESS  default: deployments/<network>/ReputationAggregator.json
       CLASS      arbiter class (128)
@@ -44,15 +48,49 @@ async function singleQuery({ agg, keeper, beacons, provider }, p, { log = consol
   return { aggId, ...res };
 }
 
+function revertName(c, e) {
+  try { return c.interface.parseError(e.data ?? e.error?.data ?? e.info?.error?.data).name; } catch { return e.revert?.name || null; }
+}
+
+/** Take up an existing round where it stands and drive it to its end. */
+async function resumeRound({ agg, beacons, provider }, aggIdIn, { log = console.log, driveOpts = {} } = {}) {
+  const aggId = V2.toAggId(hre.ethers, aggIdIn);
+  const info = await agg.getRoundInfo(aggId);
+  if (Number(info.phase) === 0) throw new Error(`Round ${BigInt(aggId)} does not exist`);
+  const j = await agg.getJury(aggId);
+  log(`round ${BigInt(aggId)}: ${V2.phaseName(info.phase)}; jury ${j.K}/${j.M}/${j.N}/${j.P}, timeout ${j.timeout} s`);
+  if (Number(info.phase) === V2.PH.DRAW) {
+    const age = (await provider.getBlock("latest")).timestamp - Number(info.requestTime);
+    const dead = age > 86_400 ? "it was requested more than a day ago"
+      : await agg.drawJury.staticCall(aggId).then(() => null, (e) => (revertName(agg, e) === "SeedExpired"
+        ? "its seed was never sealed and block B+1 has left the 8,191-block history (about 27 min on Base)" : null));
+    if (dead) {
+      // nothing was sent: cancelling is the caller's decision, and the escrow does not come back
+      log(`This round can never be drawn: ${dead}. Only cancelUnsealed is left, which sends its escrow to the arbiter pool.`);
+      return { aggId, ok: false, phase: Number(info.phase), undrawable: true, steps: [] };
+    }
+  }
+  const res = (await V2.driveRounds({ agg, beacons, provider }, [{ aggId, fromBlock: Number(info.requestBlock) }], { log, ...driveOpts })).get(aggId);
+  if (res.ok) log(`\nscores: ${res.scores.join(", ")}\njustification CIDs: ${res.justifications}`);
+  else {
+    const s = await V2.slotSummary(agg, aggId);
+    log(`\nNo result: the round is ${V2.phaseName(res.phase)}${res.timedOut ? " (gave up waiting)" : ""}.`);
+    log(`commits ${s.committed}/${s.jury.K}, promoted ${s.promoted}/${s.jury.M}, reveals ${s.revealed} (needs ${s.jury.N})`);
+  }
+  return { aggId, ...res };
+}
+
 async function main() {
   const [signer] = await hre.ethers.getSigners();
   if (!signer) throw new Error("No signer: set PRIVATE_KEY");
   const ctx = await V2.connect(hre, { signer });
   if (!ctx.agg) throw new Error("No aggregator: set AGGREGATOR_ADDRESS");
   console.log(`network ${hre.network.name}, aggregator ${await ctx.agg.getAddress()}, caller ${signer.address}`);
-  const r = await singleQuery(ctx, V2.requestParams(hre.ethers));
+  const r = process.env.AGG_ID
+    ? await resumeRound(ctx, process.env.AGG_ID)
+    : await singleQuery(ctx, V2.requestParams(hre.ethers));
   if (!r.ok) process.exitCode = 1;
 }
 
-module.exports = { singleQuery };
+module.exports = { singleQuery, resumeRound };
 if (require.main === module) main().catch((e) => { console.error(e.shortMessage || e.message || e); process.exit(1); });
