@@ -141,7 +141,7 @@ Every request carries its own jury, `Jury {K, M, N, P, timeout}`:
 | `M` | commits promoted to reveal, drawn at random from all commits | 5 |
 | `N` | reveals counted; the N-th finalizes the round | 4 |
 | `P` | cluster size; the cluster's mean is the result and its members earn the bonus | 3 |
-| `timeout` | seconds from the draw to the round's deadline | 300 |
+| `timeout` | seconds from the draw to the round's deadline; a late close and promotion extend the deadline by up to 150 s (30 s to promote, `revealWindow()` 120 s to reveal), so allow timeout + 150 s for the answer | 300 |
 
 The aggregator checks it on every request and reverts with `BadJury()` unless `K ≥ M ≥ N ≥ P ≥ 1`, `2M > K`, `N ≤ 40`, `P ≥ 2` unless `N = 1`, `K ≤ maxJury()` and `K ≤` the keeper's `shortlistSize()`, and `tPlus() < timeout ≤ maxTimeout()` with the timeout at least 900 s (so 900 s to 3,600 s by default), with the timeout at most one day (86,400 s) whatever `maxTimeout()` says. The bounty program's presets (Small 6/5/4/3/900 s, Medium 8/5/4/3/900 s, Large 21/16/13/10/900 s, Jumbo 50/38/27/17/900 s with beacons) are sized against collusion in [TODO.md item 15](https://github.com/verdikta/verdikta-dispatcher/blob/beacon/reputationBasedAggregator/TODO.md); a larger jury costs more and is harder to steer. See [Security Model](../advanced/security.md#collusion-and-jury-size).
 

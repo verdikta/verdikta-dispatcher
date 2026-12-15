@@ -192,7 +192,9 @@ timeout), so one deployment serves every class. Local networks get a `MockLinkTo
   and a requester cannot withhold it. A round that closed but was never promoted pays its unspent
   prepay to its committers, not back to the requester, so aborting a promotion draw buys no refund.
 - **Promoted arbiters always get `revealWindow`** (120 s) after `promote`, which extends the deadline if
-  needed: calling `promote` late cannot make honest arbiters miss their reveals.
+  needed: calling `promote` late cannot make honest arbiters miss their reveals. So the timeout is
+  not the last moment for a result: with the 30 s a late close leaves for `promote`, a round can run
+  to draw + timeout + 150 s. Clients wait on the round's `deadline` (`getRoundInfo`), not the timeout.
 - **Rewards are fixed per round at request**, as is the beacon quorum, so an owner change before the
   draw cannot break the escrow arithmetic.
 - **Freeze is judged at round end** (the deadline), not at settlement: an arbiter that recovers before

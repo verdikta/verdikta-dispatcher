@@ -454,7 +454,7 @@ async function driveUntilDone(signer, aggregatorAddress, requestId, options = {}
 }
 ```
 
-How long a round takes: the draw from two blocks after the request, then the commit phase (closed at the M+-th commit, or after `tPlus()`, 155 seconds), the promotion two blocks later, and at least `revealWindow()` (120 seconds) for the reveals. A round has no result once its `deadline` (the jury's timeout after the draw, extended for a late close or a late promotion) has passed. v2 has not run on a public network yet, so there are no latency measurements for it.
+How long a round takes: the draw from two blocks after the request, then the commit phase (closed at the M+-th commit, or after `tPlus()`, 155 seconds), the promotion two blocks later, and at least `revealWindow()` (120 seconds) for the reveals. A round has no result once its `deadline` has passed. That is the jury's timeout after the draw, extended for a late close (30 s to promote) and a late promotion (120 s to reveal): at most draw + timeout + 150 s, so 1,050 s for a 900 s round. Show and wait on `getRoundInfo(aggId).deadline`, not the timeout. v2 has not run on a public network yet, so there are no latency measurements for it.
 
 ### Event-Based Notification
 

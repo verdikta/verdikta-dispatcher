@@ -164,6 +164,8 @@ The request reverts with `BadJury()` (from `AggregatorLib.checkJury`) unless all
 
 The round keeps the T+ its timeout was checked against: a later `setLimits` that changes T+ does not change this round's commit window.
 
+The timeout is not the last moment a result can come. A commit phase that closes in the timeout's last seconds gets 30 s to be promoted, and promoted arbiters always get `revealWindow()` (120 s) to reveal, so a round can run to **draw + timeout + 150 s** (a 900 s round: 1,050 s). A round promoted more than 120 s before its timeout ends by draw + timeout. `getRoundInfo(aggId).deadline` is the round's own deadline, with any extension in it: wait on that, not on the timeout.
+
 The other checks: `KeeperNotSet()` if no keeper is set; `BadInput()` for no CIDs, more than 10, a CID over 100 bytes, an addendum over 1,000 bytes, `estimatedBaseCost >= eff`, `alpha > 1000`, a scaling factor outside 1..65,535, or a prepay above 2^88 − 1 wei; `InsufficientPayment()` if `msg.value` plus your credit is below the prepay; `EnforcedPause()` while paused. A request with `withBeacons` while `beacons()` is zero reverts without an error message.
 
 #### ETH to send
@@ -237,7 +239,7 @@ function cancelUnsealed(bytes32 aggId) external
     - `TooEarly()` before block C+2;
     - `SeedExpired()` if blockhash(C+1) is unreadable.
 - It sends each promoted arbiter a reveal request `2:<commit hash as 64 lowercase hex>`.
-- It extends the deadline to at least `now + revealWindow()` (120 s).
+- It extends the deadline to at least `now + revealWindow()` (120 s). With the 30 s a late close leaves for this call, a round's deadline can be up to 150 s past draw + timeout.
 - It credits the caller `eff × promoteRewardFees()` (1 fee). No event records this reward; it is counted in `rewards` of `getRoundInfo`.
 
 **`settle`** reverts with `WrongPhase()` outside phases 3 to 6 and `NotDue()` until the deadline has passed. A round that never finalized is failed here, with `EvaluationFailed(aggId, phase)` for phase 3, 4 or 5. If such a round had at least M commits but was never promoted (phase 4, or phase 3 with at least M commits), its unspent prepay is shared equally by the slots that committed (`CommitPayment` per slot, to the slot's payee); the indivisible remainder goes to the arbiter pool. Then one call to the keeper's `applyOutcomes` carries every slot's outcome code (see [Settlement](#settlement)).
