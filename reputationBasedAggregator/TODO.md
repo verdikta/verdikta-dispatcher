@@ -242,6 +242,37 @@ Changes to make at the next redeployment of the v2 contracts. Nothing here is im
      fee (an arbiter's bonus depends on who else is clustered), a bonus budget named by the
      requester (the first one's weakness, and one more parameter per request).
 
+3. **M+ tolerates at least one missing commit** (decided 2026-12-15). The commit phase closes early
+   at the M+-th commit. Today M+ = M + ceil((K - M) / 2), which is K - floor((K - M) / 2): the round
+   tolerates half its spare seats, rounded down, before it must wait for T+. With one spare (Small,
+   6/5) that is none: M+ = K, so one slow or dead arbiter costs every such round the whole T+
+   (testnet round 25, 2026-12-14: 5 of 6 commits within 20 s, closed at 173 s, result at 187 s
+   against about 50 s). New rule: M+ = K - max(1, floor((K - M) / 2)), never below M (so M = K keeps
+   M+ = K). Small 6/5: 5 (was 6); Medium 8/5: 7, Large 21/16: 19 and Jumbo 50/38: 44 are unchanged.
+   - Small becomes first-come: M+ = M, the first 5 commits are promoted with no draw. Accepted: with
+     one spare the draw only ever left out one seat of six (a fast cartel seat is promoted with
+     probability 1 instead of 5/6). Not simulated for 6/5; run the simulator's `--m-plus-slack`
+     before implementing. A requester who wants the draw at this size asks for 7/5.
+   - Not taken: rounding the half down for every jury (M + floor((K - M) / 2)): it leaves Jumbo as it
+     is, weakens Large (16/18 against 16/19) and Medium, the juries the rule is there for.
+   - One line in `drawJury` (`r.mPlus`), the header comment, item 14's text, and the tests that
+     expect a 6/5 round to wait for all six commits or T+.
+
+4. **T+ scales with the round's timeout** (decided 2026-12-15). T+ is one owner setting (155 s, from
+   the general classes' commit latency) for every request, but latency is the class's: a code-review
+   evaluation may take 780 s, so its round passes T+ with few commits in and then closes on the
+   first M, the race the rule exists to prevent. New rule: a round's T+ = max(the owner's `tPlus`,
+   its timeout / 6). A 900 s round keeps 155 s; 1,800 s gives 300 s; 3,600 s gives 600 s; 7,200 s
+   (item 1) gives 1,200 s. No new request parameter: the requester already sizes the timeout to the
+   class, and cannot shorten T+ below the owner's.
+   - The round stores its own T+ at the request (`r.windowEnd`), as now; `checkJury`'s
+     `timeout > tPlus` still holds since timeout / 6 < timeout.
+   - The divisor (6) as an owner setting or a constant: to decide. Not taken: a table of T+ per
+     class set by the owner (more exact, one more thing to keep current for every new class).
+   - Consumers: anything that shows or waits on the commit window from `tPlus()` alone (the
+     analytics pages' "Commit Window (T+)", the round keepers' timing, `scripts/lib/v2-ops.js`): read
+     the round's `windowEnd` (`getRoundInfo`) instead.
+
 **Considered and dropped (2026-12-15): raising the fixed bound on a round's timeout to two days.**
 `AggregatorLib.MAX_TIMEOUT` stays one day. The keeper's minimum unbonding period (2 days) is sized
 to it: a draw may come up to a day after its request and a round then runs at most a day, so an
