@@ -57,7 +57,9 @@ module.exports = {
       httpsAgent: keepAliveAgent,
       chainId: 84532,
       gas: 10_000_000,
-      gasPrice: 1_000_000_000, // 1 gwei. Must exceed any stuck tx to replace it; base fee is ~0.005 gwei so this is cheap.
+      // 1 gwei by default: it must exceed any stuck tx to replace it. The base fee is ~0.005 gwei, so a
+      // batch of test rounds pays about 150 times the going rate: BASE_SEPOLIA_GAS_PRICE_GWEI=0.05 for those.
+      gasPrice: Math.round(Number(process.env.BASE_SEPOLIA_GAS_PRICE_GWEI || 1) * 1e9),
       accounts: ACCOUNTS,
     },
     base: {
