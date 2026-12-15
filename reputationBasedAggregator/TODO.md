@@ -201,6 +201,53 @@ behind DigitalOcean's PHP, Java and NGINX notices of November 2026. It now runs 
 
 ---
 
+## Next contract iteration (list opened 2026-12-15)
+
+Changes to make at the next redeployment of the v2 contracts. Nothing here is implemented yet.
+
+1. **Max round timeout 7,200 s (now 3,600).** `ReputationAggregator.maxTimeout`'s default, so a
+   request may ask for a round of up to two hours. It is an owner setting, so a deployed aggregator
+   takes it without a redeployment: `setLimits(maxJury, 7200, tPlus)` (testnet today: 50, 3600, 155).
+   Inside the fixed bounds already (`AggregatorLib.MIN_TIMEOUT` 900 s, `MAX_TIMEOUT` one day). With
+   the default: the tests and documents that state 3,600 (the arbiter repository's `AGENTS.md`, the
+   class presets and analytics pages of the applications).
+
+2. **Bonus scaled by the jury: each clustered reveal gets its own paid fee x K/P** (decided
+   2026-12-15). Today it is `bonusMultiplier` (3) x its own paid fee whatever the jury, a figure
+   from the old K = 6, P = 2 jury, where the 2 x 3 bonuses equalled the 6 base fees. The 3 x stays
+   on the deployed contracts until the new ones are deployed.
+   - The rule: bonus = paid fee (the posted fee, or the request's `minFee` if higher) x `bonusFactor`
+     x K / P, with K and P the round's own. Small 6/3 pays 2.0 fees, Medium 8/3 2.67, Large 21/10
+     2.1, Jumbo 50/17 2.94. With equal fees the bonuses total exactly the base fees; with mixed
+     fees they do on average, and an arbiter's bonus still depends only on its own fee and answer
+     (no pool to split, no cross-subsidy, known when it commits).
+   - `bonusFactor` replaces `bonusMultiplier` as the owner setting, default 1 (bonuses in total =
+     base fees in total), in a fixed-point unit so fractions can be set (say tenths, bounded as the
+     multiplier is today at 20). The round stores the factor of its request, as it stores
+     `bonusMult` now.
+   - `finalize` (the BonusPayment loop): `fee * factor * K / P`, multiplying before dividing; the
+     division's remainder stays in the round's unspent prepay, which is refunded.
+   - `maxTotalFee`: the bonus term becomes `factor x K` fees at the ceiling (now `mult x P`), so the
+     escrow is (1 + factor) x K fees plus the beacon and reward terms: Small 12 fees (now 15),
+     Medium 16 (17), Large 42 (51), Jumbo 100 (101). P stays in its signature only if something else
+     needs it.
+   - Check: `checkJury`'s comment "the escrow covers bonusMultiplier x P bonuses"; N = 1 (P = 1: one
+     reveal gets K fees); repeats in a thin pool (one bonus per clustered slot, as now).
+   - Consumers: the applications' class presets and cost estimates (K + 3P today), the analytics
+     pages' "Bonus Multiplier" entry, `scripts/arbiter-stats.js` and
+     `selection_randomness_risk.py` (`bonus_multiplier`), `scripts/lib/v2-ops.js`'s quote, the
+     arbiter repository's `AGENTS.md` (Earnings).
+   - Other rules weighed and not taken: a pool of the base fees split equally among the cluster
+     (rewards posting the minimum fee and still taking a full share), the same pool split by own
+     fee (an arbiter's bonus depends on who else is clustered), a bonus budget named by the
+     requester (the first one's weakness, and one more parameter per request).
+
+**Considered and dropped (2026-12-15): raising the fixed bound on a round's timeout to two days.**
+`AggregatorLib.MAX_TIMEOUT` stays one day. The keeper's minimum unbonding period (2 days) is sized
+to it: a draw may come up to a day after its request and a round then runs at most a day, so an
+exiting arbiter cannot collect its stake before every round that could have seated it has settled.
+A two-day round would need a longer unbonding period or a shorter draw grace.
+
 ## 1. Batch the keeper calls in finalization to cut gas
 
 **Status:** done in the v2 contracts: score updates moved from finalization to settlement, which makes
