@@ -100,7 +100,8 @@ jobs:
       - name: No Foundry test imports a contract's source
         run: |
           set -euo pipefail
-          if grep -rnE 'import[^;]*contracts/' reputationBasedAggregator/foundry/test reputationBasedAggregator/foundry/ci/probe; then
+          # import statements only (a line that starts with `import`), not comments that mention the rule
+          if grep -rnE '^[[:space:]]*import[^;]*contracts/' reputationBasedAggregator/foundry/test reputationBasedAggregator/foundry/ci/probe; then
             echo "::error::a test imports a path under contracts/: a claim's build would compile it again"; exit 1
           fi
 
