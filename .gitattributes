@@ -1,0 +1,6 @@
+# The Foundry build of the aggregator v2 contracts: the bytes the arbiters build, whatever core.autocrlf says.
+reputationBasedAggregator/foundry/lib/** -text
+foundry.toml text eol=lf
+reputationBasedAggregator/contracts/** text eol=lf
+reputationBasedAggregator/foundry/test/** text eol=lf
+reputationBasedAggregator/foundry/ci/probe/** text eol=lf

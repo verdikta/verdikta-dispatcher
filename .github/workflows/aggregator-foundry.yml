@@ -1,0 +1,118 @@
+name: Aggregator v2 (Foundry build)
+
+# The Foundry build of the reputation aggregator v2 contracts (reputationBasedAggregator/foundry/README.md),
+# which a Verdikta Verifiers stake listing of this repository runs from the repository's root. Hardhat stays the
+# build that tests and deploys. This job holds the two builds to the same runtime code, the vendored files to
+# their upstream releases, the tests' interfaces to the contracts' ABIs, a claim's build to a warm cache in a
+# moved tree, and the listing draft to a commit whose build is the head's. It reads no secret.
+
+on:
+  pull_request:
+    paths:
+      - 'foundry.toml'
+      - 'remappings.txt'
+      - '.gitattributes'
+      - '.verdikta/**'
+      - 'reputationBasedAggregator/contracts/**'
+      - 'reputationBasedAggregator/foundry/**'
+      - 'reputationBasedAggregator/hardhat.config.js'
+      - 'reputationBasedAggregator/package-lock.json'
+      - '.github/workflows/aggregator-foundry.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aggregator-foundry-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The forge stake listings run: the foundry base @verdikta/common pins is v1.8.5. The SHA-256 is the one the
+  # release publishes for this file.
+  FOUNDRY_VERSION: v1.8.5
+  FOUNDRY_SHA256: 6c66ffcc55fa4249197721baa3098bc208014ea1d8aa04b2ed50ac6bccffb226
+  # The seed the arbiters' runner gives every forge test (@verdikta/common FORGE_FUZZ_SEED).
+  FORGE_FUZZ_SEED: '0x76657264696b7461'
+  DRAFT: reputationBasedAggregator/foundry/listing/code_review.json
+
+jobs:
+  foundry:
+    name: Foundry build, suite, claim build, vendored files, bytecode and interfaces
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0 # the listing draft's commit must be an ancestor of the head
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+
+      - name: Install forge (pinned, checksum-verified)
+        run: |
+          set -euo pipefail
+          tarball="foundry_${FOUNDRY_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$tarball" \
+            "https://github.com/foundry-rs/foundry/releases/download/${FOUNDRY_VERSION}/${tarball}"
+          echo "${FOUNDRY_SHA256}  $RUNNER_TEMP/$tarball" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/foundry"
+          tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP/foundry" forge
+          echo "$RUNNER_TEMP/foundry" >> "$GITHUB_PATH"
+
+      # Before any npm install: the checkout holds the committed files and nothing else.
+      - name: forge build and forge test at the root (the build fetches solc 0.8.30, as a listing's setup does)
+        run: |
+          set -euo pipefail
+          forge --version
+          if [ -e reputationBasedAggregator/node_modules ]; then echo "::error::node_modules is there before the build"; exit 1; fi
+          forge build
+          forge test --fuzz-seed "$FORGE_FUZZ_SEED"
+
+      - name: With no network, the built tree moved to another folder builds nothing again, and a claim's new test file builds alone and runs
+        run: |
+          set -euo pipefail
+          sudo unshare --net -- sudo -u "$(id -un)" env "PATH=$PATH" "HOME=$HOME" "FORGE_FUZZ_SEED=$FORGE_FUZZ_SEED" bash -euo pipefail -c "
+            if curl -fsS --max-time 5 https://github.com >/dev/null 2>&1; then echo '::error::the namespace has a network'; exit 1; fi
+            bash reputationBasedAggregator/foundry/ci/claim-build.sh
+          "
+
+      - name: Vendored files are the recorded bytes, and their sources' bytes
+        run: node reputationBasedAggregator/foundry/ci/check-vendored.js --upstream
+
+      - name: Hardhat build, from the locked dependencies
+        working-directory: reputationBasedAggregator
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts
+          npx hardhat compile
+
+      - name: The vendored OpenZeppelin files are the files Hardhat reads
+        run: node reputationBasedAggregator/foundry/ci/check-vendored.js --installed
+
+      - name: The same runtime code as Hardhat's
+        run: node reputationBasedAggregator/foundry/ci/compare-bytecode.js
+
+      - name: The interfaces equal the contracts' ABIs
+        run: node reputationBasedAggregator/foundry/ci/interfaces.js
+
+      - name: No Foundry test imports a contract's source
+        run: |
+          set -euo pipefail
+          if grep -rnE 'import[^;]*contracts/' reputationBasedAggregator/foundry/test reputationBasedAggregator/foundry/ci/probe; then
+            echo "::error::a test imports a path under contracts/: a claim's build would compile it again"; exit 1
+          fi
+
+      - name: The listing draft names an ancestor of the head with the head's build (when there is a draft)
+        run: |
+          set -euo pipefail
+          if [ ! -f "$DRAFT" ]; then echo "no listing draft"; exit 0; fi
+          if ! jq -e '.repo == "https://github.com/verdikta/verdikta-dispatcher" and (.baseCommit | type == "string" and length == 40 and (test("[^0-9a-f]") | not))' "$DRAFT" > /dev/null; then
+            echo "::error::the draft does not list this repository at a full lowercase commit id"; exit 1
+          fi
+          commit=$(jq -r .baseCommit "$DRAFT")
+          echo "baseCommit $commit; the head is $(git rev-parse HEAD)"
+          if [ "$(git cat-file -t "$commit")" != commit ]; then echo "::error::baseCommit $commit is not a commit"; exit 1; fi
+          if ! git merge-base --is-ancestor "$commit" HEAD; then echo "::error::baseCommit $commit is not an ancestor of the head"; exit 1; fi
+          git diff --exit-code --stat "$commit" HEAD -- foundry.toml remappings.txt .env .verdikta reputationBasedAggregator/contracts reputationBasedAggregator/foundry/lib reputationBasedAggregator/foundry/test reputationBasedAggregator/foundry/script
