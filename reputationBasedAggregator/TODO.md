@@ -273,6 +273,167 @@ Changes to make at the next redeployment of the v2 contracts. Nothing here is im
      analytics pages' "Commit Window (T+)", the round keepers' timing, `scripts/lib/v2-ops.js`): read
      the round's `windowEnd` (`getRoundInfo`) instead.
 
+5. **A Jumbo draw with excluded classes can exceed the per-transaction gas cap: make the exclusion
+   check one storage read** (found 2026-12-17; direction decided 2026-12-17, to revisit before the
+   deploy).
+   - **Decided (owner, 2026-12-17):** the tag fix below; `maxScan` stays 400; an arbiter registers
+     in at most 5 classes, as now (8 was chosen first and taken back the same day, to leave draws
+     with exclusions more room under the cap). The other options stay listed here, and the choice
+     is looked at again before deploying.
+   - The finding: `selectArbiters` calls `_excluded` for every eligible arbiter it visits, and
+     `_excluded` reads the arbiter's whole class list. A visited arbiter that is excluded costs
+     about 21.5k gas (about half the visit, half the check), and the scan runs to `maxScan` (400)
+     when few pass.
+   - Measured (scratch tests, not kept; 420 arbiters in the class with 5 classes each, 360 of them
+     also in an excluded class, 4 excluded ids): the 50/38/27/17 draw takes 17.42M gas (17.23M
+     with beacons) against the 16,777,216 cap, and reverts at the cap. No exclusion: 9.57M; an
+     exclusion that excludes nobody: 10.15M. Small 6/5/4/3 in the same worst case: 9.51M. Medium
+     and Large were not measured.
+   - It fails once about 313 of the 400 visited arbiters are excluded. A draw that cannot fit can
+     only be cancelled (its prepay goes to the arbiter pool). Exclusion lists are public and any
+     arbiter may register in any class, so someone staking a few hundred arbiters in the requested
+     class and in a class the requester excludes can do this to that requester's Jumbo rounds.
+     `gas.test.js`'s headroom test does not cover exclusions.
+   - Proposed fix: one word of tags per arbiter. At registration, store a 32-bit tag per class,
+     `uint32(keccak256(key, class)) | 1`, up to 8 in one word (`classTags[key]`, cleared by
+     `completeExit`); `_excluded` reads that word and compares it with the tag of each excluded id.
+     Prototype (scratch): the worst case above drops to 15.53M (15.63M with beacons), 1.1M under
+     the cap; 162 existing tests pass (exclude, keeper lists, rules, lens, security.keeper, size,
+     aggregator flow); the keeper grows by 94 B (2,676 B left).
+   - What the fix changes: the word holds 8 tags, so it would allow up to 8 classes per arbiter
+     (the limit stays 5, see the decision); the check no longer depends on
+     the number of classes or on the width of a class id. A tag can collide: an arbiter is wrongly
+     excluded with probability about 1e-8 per arbiter and request (5 classes, 4 excluded ids). The
+     tag is keyed by the arbiter, and its owner chooses its classes, so nobody can cause a
+     collision for another's arbiter. To decide: accept that, or confirm a hit exactly (one more
+     read on a hit).
+   - The margin with 8 classes is thin (prototype, the excluded class's tag compared last): 16.08M
+     with beacons, 0.7M under the cap (15.74M with 5 classes). With `maxScan` 300 as well: 13.98M,
+     2.8M under. Not measured together with seats whose operators burn their `dispatchGas` stipend
+     (`gas.test.js` wants 25 such seats to fit an honest draw; these margins hold far fewer).
+   - Comparing all eight tags at once (XOR with the tag repeated in each lane, then a zero-lane
+     test) instead of a loop: 15.31M with 8 classes and beacons, 1.5M under the cap at `maxScan`
+     400, and the number of classes no longer matters (prototype; the exclude, keeper rules and
+     keeper lists tests pass). Six classes with the loop: 15.90M.
+   - What is left is the scan itself: 400 visits where few pass cost about 3.3M over a draw that
+     stops at 60, with or without exclusions, and one read of the tags adds about 0.85M. So one
+     transaction that selects and dispatches 50 seats cannot be more than about 3M under the cap at
+     `maxScan` 400. For more: select and dispatch in two transactions (not designed), or `maxScan`
+     300.
+   - Weighed, not enough alone: looking each excluded id up in its class list (`posOf`), with no new
+     storage: 17.18M with 4 excluded ids (still over the cap), 14.40M with one.
+   - **Options to revisit before deploying** (worst case above, 8 classes, with beacons; the cap is
+     16.78M):
+     - The tag compare: the loop (16.08M, 0.7M under) or all eight tags at once (15.31M, 1.5M
+       under). The second is the one to build unless a review finds a reason against it.
+     - A tag hit: accept it as excluded (a wrong exclusion about 1e-8 per arbiter and request), or
+       confirm it exactly (one more read on a hit; not measured).
+     - Fewer excluded ids per requester (now 4): two give 14.91M (1.9M under), one 14.67M (2.1M
+       under). A wider class id would hold fewer in the packed word anyway.
+     - `maxScan` 300 instead of 400: 13.73M with the loop compare (3.0M under). No effect on a
+       class where the scan finds 60 eligible arbiters early; in a class of more than 300 it
+       shortens the shortlist once under 20% are eligible (15% at 400), and a 50-seat jury repeats
+       arbiters once under about 17% are (12.5% at 400).
+     - Select and dispatch in two transactions: the only way to much more than 3M of margin at
+       `maxScan` 400, and to fitting the 25 stipend-burning seats `gas.test.js` asks of an honest
+       draw in this worst case as well. Not designed; it changes the round's flow and every caller
+       of `drawJury`.
+     - The class limit, 5 (decided) against 8: with the loop compare 5 classes take 15.74M
+       against 16.08M for 8 (about 0.1M a class); with all tags compared at once the number of
+       classes changes nothing. With 5 classes the word has room for wider tags (five of 48 bits:
+       a wrong exclusion about 1e-13 per arbiter and request, against 1e-8). Not prototyped.
+     - Not taken: ending the scan by the gas left (the caller could shape the jury with its gas
+       limit).
+   - Until the redeployment (not done): `setSelection(60, 300, liveRandom)` lowers `maxScan` on the
+     deployed keeper, about 15.2M in the worst case by these figures, at the price of a narrower
+     scan for every draw.
+   - With the fix: add the excluded Jumbo worst case to `gas.test.js`.
+   - Related figures (2026-12-17): class ids are `uint64`; the answer that relists an arbiter costs
+     about 94k gas a class (0.60M for 5, 0.88M for 8, 1.25M for 12) against the node health job's
+     1,500,000 limit, which holds classes per arbiter to about 9 before anything else does.
+     Selection cost does not grow with the class once it has more than `maxScan` arbiters.
+
+6. **An arbiter that detects it cannot evaluate takes itself out: freeze from the node, and let the
+   node's keys pause** (proposed 2026-12-17 from reading the code; nothing built or tested). The
+   case: an arbiter on a server loses its AI provider. It should stop being drawn until it is
+   fixed, without losing points and without wasting jury seats.
+   - Today: the node's health job answers every call from the hash chain alone (the arbiter
+     repository's `external-adapter/src/health/healthHandler.js`); it never checks the AI side. So
+     the arbiter stays selectable, fails its commits and is charged as a seat that did not commit
+     (-50, or -400 when the round fails with at least half of K committed).
+   - What the contracts give already: a freeze (a health call unanswered for `callDeadline`, 60 s)
+     ends selection, and an arbiter frozen at a round's deadline that did not commit is not scored
+     (`OutcomeSkippedFrozen`). The node's own keys can start one (`requestHealthCall`, then no
+     answer) and end it (the answer). `setPaused` ends selection at once for later requests, but
+     only the operator's owner or the keeper's owner may call it, it emits no event, and it
+     protects no score.
+   - **In the arbiter software, no contract change** (the arbiter repository; it has no TODO file):
+     - A readiness state in the adapter: every provider and model the arbiter's classes need
+       works. From the results of real evaluations, and a cheap probe of the exact models every
+       30 to 60 s when no work flows (a missing model shows only on a call to it).
+     - While not ready the health handler answers `answer: false`. Drawn in that state, the
+       arbiter leaves the draw's own call unanswered, is frozen 60 s later and is not scored for
+       the round.
+     - On losing readiness the node sends `requestHealthCall(key)` and leaves it unanswered, so
+       the arbiter is out of selection within about a minute, before it takes a seat. The
+       Chainlink health job only sends answers today (`chainlink-node/healthJobSpec`): it needs
+       this second transaction.
+     - Reveals go on: they need the stored result and an IPFS upload, not the provider.
+     - Recovery: answer the pending call only after several probes in a row succeed (each cycle
+       costs gas), and not before the deadline of every round in which the arbiter holds a seat
+       without a commit: one that unfreezes before that deadline is scored as not having committed.
+     - Limits: a round whose deadline falls within the first 60 s can still cost 50 points; the
+       freeze is the arbiter's (the job key's), not a class's; after `evictAfter` (2 days) frozen
+       it can be evicted and rejoins with its next answer (about 0.6M gas for five classes).
+     - To decide: whether a panel with a model missing counts as not ready. The AI node goes on
+       with the models that answered down to a minimum (`ai-node/src/app/api/rank-and-justify/route.ts`,
+       `INSUFFICIENT_MODELS`).
+   - **In the contracts, at the next redeployment:**
+     - `setPaused` also for the operator's authorized senders (`_onlyResponder`, as for health
+       answers), for a stop without the 60 s wait. No new power for a stolen node key: it can
+       freeze the arbiter already by not answering.
+     - An event for `setPaused`, so that a deliberate stop can be told from an outage.
+     - To decide: an arbiter paused at a round's deadline that did not commit is skipped, as a
+       frozen one is. It adds no dodge (not answering the draw's call gives the same), but it
+       changes the scoring rules.
+   - Not taken: the owner's key on the server so that the software can pause (that key holds the
+     stake, the earnings and the exit).
+8. **A stake hand-over from one keeper to its successor, so that fielding a new keeper needs no second
+   stake (owner, 2026-12-22; from reading the code, nothing built or tested).**
+   - **Why.** A new keeper starts empty, and open bounties and listings keep the old contracts in
+     use until they drain (stake-attestation listings run in 30-day periods with fix windows up to
+     90 days), so arbiters must serve both keepers for a while. An operator can list both keepers
+     (`addReputationKeeper`), so the 2-day unbonding does not stop an arbiter from joining the new
+     one; what it costs today is a second stake of `stakeRequirement` (100 VDKA) for the overlap, or
+     two days out of service while the first stake returns.
+   - **To build.** The owner names a successor keeper. An arbiter that moves is no longer drawn on
+     the old keeper, and its stake there counts on the new keeper while it unbonds, then moves.
+   - **To decide.** How penalties on the old keeper's last rounds reach a stake the new keeper
+     relies on (unbonding exists so that they land before a refund); whether an arbiter may keep
+     serving the old keeper after it moves, which the drain needs; who may name the successor and
+     with what delay, since that power redirects every stake.
+   - **Not checked, and no code change:** open the new keeper with a low `stakeRequirement` and raise
+     it once the old stakes are released. Check how a raised requirement treats arbiters already
+     registered, and whether the installer runs health jobs for two keepers at once.
+9. **Application contracts that take a new aggregator for new bounties and listings (owner,
+   2026-12-22; nothing built).** `BountyEscrow.aggregator` and `StakeAttestation.verdikta` are
+   immutable, so every new aggregator means new application contracts and a split site. To build
+   in the applications repository: the aggregator is fixed per bounty or listing when it is
+   created, and those already open finish on the one they started with. To decide: who may add an
+   aggregator (`BountyEscrow` has no owner today) and what a creator or maker sees of the choice.
+10. **A written and rehearsed runbook for fielding new contracts (owner, 2026-12-22).** The order of
+    steps for a new aggregator alone (`setApproved` on the keeper and the beacon contract; nothing
+    from arbiters; stakes and reputation stay) and for a new keeper (new beacon contract, operators
+    list it, arbiters register, node software that speaks both wire formats, applications, the drain
+    of the old contracts, then exits). The next testnet redeployment is the rehearsal: time each
+    step and record what failed.
+    - Not taken: an upgradeable proxy. It would make this easy, but one key could then change the
+      rules under staked funds, and the keeper states that it is not a proxy.
+    - **Decided (owner, 2026-12-22): a new keeper starts empty.** No import of registrations,
+      scores, bans or offense counts from the old keeper: new contracts are a fresh start for the
+      arbiters too, and no import power exists. Known cost: a ban does not outlive a keeper. The
+      runbook should say so.
+
 **Considered and dropped (2026-12-15): raising the fixed bound on a round's timeout to two days.**
 `AggregatorLib.MAX_TIMEOUT` stays one day. The keeper's minimum unbonding period (2 days) is sized
 to it: a draw may come up to a day after its request and a round then runs at most a day, so an
