@@ -433,6 +433,127 @@ Changes to make at the next redeployment of the v2 contracts. Nothing here is im
       scores, bans or offense counts from the old keeper: new contracts are a fresh start for the
       arbiters too, and no import power exists. Known cost: a ban does not outlive a keeper. The
       runbook should say so.
+11. **A route to a production builder signature that does not pass through the website (owner,
+    2026-12-22; studied and simulated the same day, nothing built).** Prototypes and results:
+    `/root/verdikta/prototypes/site-free-2026-12-22/` (its `README.md` lists every run).
+    - **The dependency.** `StakeAttestation.list()` checks no signature, but arbiters judge a
+      listing only if its `attestation.json` verifies under the one production key in
+      `@verdikta/common` (`src/codeReview/trustedBuilderKeys.js`; the arbiter's gate is
+      `external-adapter/src/codeReview/frontGates.js`), and pull its image only from their registry
+      allowlist (default `ghcr.io/verdikta`). That key signs only in Verdikta's signing workflow,
+      which only the site's server starts (`workflow_dispatch` with its GitHub token:
+      `stake-attestation/docs/builder-kms-signing.md`). With the site down, existing listings and
+      claims go on and no new judgeable listing can be made. The hunter side has no such dependency.
+    - **Options, each simulated unless marked.**
+      | Option | Removes | Simulated result | Cost and consequences |
+      |---|---|---|---|
+      | A. More keys in the package's set (a second, independent builder) | the site, if the second builder is started another way | a second key signs while the first is down | every key holder can sign anything; a retired key can still backdate `issuedAt` and pass; removing a key fails every honest listing it signed; each change is a package release and an upgrade of every arbiter |
+      | B. The trusted set in a registry contract, valid at the listing's own block time (`Listing.listedAt`) | the release and upgrade for each key change; the backdating hole; a testnet key counting on mainnet | a key added by one transaction (101k gas); a thief's backdated signature is refused once the key is revoked from the time of the leak; honest listings from before the leak still count | arbiters read the registry when they judge, and must be told the listing's contract and id; the registry's owner decides who is trusted, in public and at once (today the package's publisher does) |
+      | C. k-of-N co-signatures by independent builders | trust in any single key | one stolen key cannot forge; one builder down does not stop a 2-of-3 | builders must sign identical bytes, so `issuedAt` and the build must be reproducible; N operators to find and keep; a schema v2 |
+      | D. Keyless: the reviewed builder workflow run by anyone, in their own repository, signed with a short-lived certificate (the Sigstore and SLSA pattern); arbiters trust reviewed builder commits, not a key | the site, the key, and Verdikta's GitHub organisation and cloud account at run time; the abuse limits too, since the maker pays for the run | the policy holds against a fork, another workflow, an unreviewed commit, a self-hosted runner, another certificate authority and a late signature. The certificate authority and log were local stand-ins: no real Sigstore or GitHub run was made | a schema v2 and a verifier in the arbiter; trust moves to GitHub's hosted runners and Sigstore's public service; the image must live outside `ghcr.io/verdikta` (the maker's registry, or IPFS); the container escape that `builder-kms-signing.md` accepts for testnet (node P15b) matters more with no person and no limit in front |
+      | E. A paid build request on chain, served by the builder's own scheduled job, the result announced on chain | the site's server and its token; adds the paid gate that the signing document says would stop a stranger | no fee, no build; one build per request; the fee credited to a pool address; the archive found from an event and verified | still Verdikta's key, GitHub organisation and cloud account; a build waits for the next scheduled run; in the prototype anyone can mark a request done, which must be fixed (announce only with a verifying archive, or let readers ignore unverified ones) |
+      | F. `list()` checks a builder signature that names the chain and the contract | nothing by itself; makes "judgeable" a fact on chain and a testnet signature useless on mainnet | refuses unsigned, foreign-deployment and revoked-builder listings; adds 19,532 gas to a list | needs a secp256k1 builder key, so it cannot check a keyless signature (option D); `StakeAttestation` has 687 bytes of code space left and `ClaimLogic` 248, so it needs a library |
+      | Not simulated: arbiters rebuild the environment themselves, or a jury round validates a listing | every signer | | each juror would build a stranger's code inside the round's timeout (builds run up to 145 min of job limits today); not pursued |
+    - **Recommendation (mine, for the owner to decide).** Aim at D with B as its anchor: the list
+      of reviewed builder commits, and any keys, live in a registry contract and count by the
+      listing's block time. Until D has been proved with a real run, take E to get the server out
+      of the path with today's key. Leave A for an emergency only, and F out if D is taken.
+    - **To do first.** (1) One real keyless run on testnet: the builder as a reusable workflow in
+      a maker's repository with `id-token: write`, a Sigstore bundle, verified offline; check that
+      the certificate's Build Signer URI and Digest are the reusable workflow's and not the
+      caller's, and what a larger hosted runner or a custom runner image reports as its
+      environment. (2) Decide where images live. (3) Check how the arbiter learns the listing's
+      contract and id for option B. (4) Confirm whether the owner can start the signing workflow
+      by hand today, which would be the interim break-glass.
+12. **Publish the v2 addresses and ABIs where the websites are not needed (owner, 2026-12-22).**
+    - **State.** Every address in the repositories is a placeholder: the bounty skill's
+      `scripts/deployments.json` (`NOT_DEPLOYED`), no `onchain/deployments/` in either application,
+      blank `.env.example` files, `docs/user-guide.md` ("not deployed yet"). The stake-attestation
+      tool takes `--contract` with no default, and `agents.txt` sends agents to the site's
+      `/api/status`. This folder's `deployments/base_sepolia/` is the only real record.
+    - **Simulated.** The metadata CID at the end of each contract's bytecode equals the CID of the
+      build's metadata JSON, for `BountyEscrow`, its lens, `StakeAttestation` and
+      `ReputationAggregator` (`discovery/abi-from-address.js`). So the full ABI can be recovered
+      from an address alone if that one file is pinned. No config strips the hash; Sourcify is off
+      in all three projects.
+    - **To do.** At each deployment: pin every contract's metadata JSON and verify on Sourcify;
+      commit the addresses, runtime code hashes and metadata CIDs to the repositories
+      (`deployments.json`, `onchain/abi/README.md`, the tool's default) and ship them in
+      `@verdikta/common`; add them to the runbook of item 10. In the contracts: item 15's
+      `version()` and getters.
+13. **Tooling that works with the websites unreachable (owner, 2026-12-22).**
+    - **Bounty agent scripts** (`skills/verdikta-bounties-onboarding/scripts`). Every escrow
+      script stops at `preflightDeployment`, which fetches the site's `/api/docs`
+      (`_executor.js:13`), including claim, recover and withdraw. The fetch guards against the
+      site having moved to another escrow, not against theft: the address and code hash are pinned
+      locally and checked on chain. Prototype `bounty-direct/`: with `VERDIKTA_DIRECT=1` the
+      scripts verify chain id and code hash only; 4 new tests and the 7 existing ones pass, and
+      wrong code, wrong chain and a placeholder deployment are still refused. Still to build:
+      `create_bounty.js` and `submit_to_bounty.js` build and pin their archives locally (port
+      `archiveGenerator.js:271-495`; pin as `stake-attestation/tool/src/ipfs.js` does) and need no
+      API key; `bounty_worker_min.js` lists from `bountyCount` and `getBounties`; port the server's
+      gas rules, above all the start's (estimate + 25% + 3,990,000, floor 6,000,000:
+      `server/utils/gasLimits.js`), since a start's cost grows between the estimate and mining.
+    - **A keeper anyone can run.** Prototype `keeper/chain-keeper.js`: it walks `bountyCount`,
+      `pendingSubmissionIds` and `nextAction` and sends the call named. Against the real v2
+      contracts it drove three bounties to their end from a third-party account (draw, close
+      commits, promote, finalize, close failed, expire re-run): 6.47M gas spent, two promote
+      rewards earned, about 5 view calls per pass for 3 bounties. Ship it as a script, and its
+      twin for stake attestation (the site keeper's rules are in `server/src/site/keeper.js`).
+    - **Stake-attestation hunter tool.** No verb for `expire`, `confirm`, `recoverLeftoverEth`,
+      or the aggregator's `closeCommits`, `promote`, `settle` and `withdrawEth`. `claim` sends
+      `drawJury` with a ceiling of 3,000,000 gas (`context.js:38`), and a 12-seat draw measured
+      2.56M used and 2.76M estimated, 3.45M with the tool's quarter on top: on a Large or Jumbo
+      listing the tool cannot draw, and an undrawn round forfeits its prepay. From the bounty
+      suite's measurements and the tool's code; not run on a stake-attestation listing.
+    - **A maker's command line.** None exists. The pieces are in the server and the browser
+      (`listParams.js`, `archives.js`, `statement.js`, `client/src/lib/disclosure.js`, `check.js`);
+      it depends on item 11 for a signature.
+    - **Estimates were honest in simulation.** The bounty suite sends every call with gasLimit =
+      `eth_estimateGas` and all 21 scenarios pass, `closeFailedRound` included, so the skill's
+      2.5M floor is a margin, not a need (`bounty-integration-run.txt`). The same run shows the
+      lens naming `AWAIT_ORACLE` one block before `DRAW` and `PROMOTE` succeed.
+14. **A documented procedure for each application without its website (owner, 2026-12-22).**
+    One page per application, tested by a script that runs it on a local chain: the addresses
+    (item 12); every write call with its arguments and the value to attach; the order of a round
+    and its deadlines (seed within 8,191 blocks, draw within a day, the 30 s draw priority, T+,
+    promote, the 2 h re-run window, stake attestation's disclose, reveal, dispute and renew
+    windows); who loses what when a step is missed; the gas rule for each call; both archive
+    formats; pinning (both the package and the rubric; re-pinning by CID); how to read results.
+    Starting points and their gaps: `example-bounty-program/DEVELOPER-GUIDE.md:494` (no write
+    calls, no gas, no addresses), `docs/user-guide.md:259` (its script never withdraws and lacks
+    `withdrawEth` and `cancelUnsealed`), stake attestation's `agents.txt` (views only, nothing for
+    makers, starts from the site's API). Check the documents' "8,191 blocks is about 27 minutes"
+    against Base's block time.
+15. **Contract additions that make use without the websites easy (proposed 2026-12-22 from the
+    study; none built, sizes from the current artifacts).**
+    - **One structured "next step" view per contract**: (action, target, calldata, earliest time,
+      deadline, value, gas). `BountyEscrowLens.nextAction` returns a word only; the
+      stake-attestation lens and the aggregator have nothing like it. Views fit in the lenses
+      (9,150 and 5,395 bytes left) and in the aggregator (1,736).
+    - **Pay or remove the unpaid steps that lose money.** `sealSeed` and `closeCommits` pay
+      nothing, and missing them costs the requester the prepay or the round; the applications'
+      `drawJury` wrappers always send the draw reward to the funder, so a third party is paid only
+      for `promote`. Options: seal the seed inside the next request's settle walk; a small reward
+      for `closeCommits` from the prepay; let the wrappers pass the draw reward to the caller after
+      the 30 s priority. Each changes the fee formula.
+    - **One `advance(id)` entry point** on the escrow (2,584 bytes left) and on stake attestation
+      (687 left: a new library), which does whatever is due, the aggregator's steps included. With
+      an on-chain list of open work (active bounties; listings with open claims) it gives
+      `checkUpkeep` and `performUpkeep` to any automation network, with no index.
+    - **Honest gas.** Port `ClaimLogic`'s `gasleft` check to `BountyEscrow._refundLeftoverEth`;
+      a check before `AggregatorLib.payPool`'s capped call; a named error when the settle inside
+      `closeFailedRound` or `_poll` is starved; the gas constants public, or a `gasFor(action)`
+      view.
+    - **Self-description.** `version()` on every contract; the keeper lens and the token address
+      readable from the aggregator; the work CID in the escrow's `WorkSubmitted`; the disclosure
+      key in `Listed`.
+    - **Stake attestation and the builder** (item 11): the registry of trusted builders, and the
+      listing's claimed builder recorded at `list()`.
+    - **Limits to state, not to fix here.** The aggregator owner's `pause` stops new requests
+      (starts, re-runs, disputes, appeals) and nothing else; `setLimits`, `setRewards` and
+      `setContracts` can strand rounds in flight. Content is kept only by whoever pins it: when
+      half a jury declines blaming the work, a bounty submission fails for good.
 
 **Considered and dropped (2026-12-15): raising the fixed bound on a round's timeout to two days.**
 `AggregatorLib.MAX_TIMEOUT` stays one day. The keeper's minimum unbonding period (2 days) is sized
