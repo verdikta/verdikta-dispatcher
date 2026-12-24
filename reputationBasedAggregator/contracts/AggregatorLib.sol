@@ -321,7 +321,7 @@ library AggregatorLib {
     ///      no-commit rule's 2 x commits >= K it means a round can only charge its silent seats when at
     ///      least half of all seats committed; review 2026-11-28), N <= 40 (the N-th reveal finalizes,
     ///      and at 20 outcomes clustering 40 reveals is ~8M gas), P >= 2 unless N = 1 (the cluster holds at
-    ///      least the closest pair, and the escrow covers bonusMultiplier x P bonuses), K at most maxJury and
+    ///      least the closest pair, and the escrow's bonus term, bonusFactor / 10 x K fees, is split over P bonuses), K at most maxJury and
     ///      the keeper's shortlist (a larger K would fill with repeats from a full pool), and a timeout above
     ///      T+, of at least MIN_TIMEOUT and at most maxTimeout.
     /// @dev The longest round timeout any request may have, whatever the owner's maxTimeout: the keeper's

@@ -243,6 +243,17 @@ Changes to make at the next redeployment of the v2 contracts. Nothing here is im
      (rewards posting the minimum fee and still taking a full share), the same pool split by own
      fee (an arbiter's bonus depends on who else is clustered), a bonus budget named by the
      requester (the first one's weakness, and one more parameter per request).
+   - **In the source since 2026-12-24**, with tests; not deployed. `bonusFactor` is in tenths
+     (default 10, at most 200) and replaces `bonusMultiplier` in the getter, in `setParams` and in
+     the round. `maxTotalFee` keeps its five arguments and ignores P, so that callers built for
+     the earlier formula (the applications' contracts and scripts) need no change; drop the
+     argument when those are next rebuilt, if wanted. The aggregator has 1,562 bytes left.
+     Followed in this folder: `deploy/03_config.js`, `arbiter-stats.js` (writes `bonus_factor`),
+     `monitor-contracts.js`, `selection_randomness_risk.py`, the README and `MIGRATION.md`.
+     Not followed yet: `docs/`, the applications' presets, cost estimates (K + 3P) and mock
+     aggregators, the analytics pages' "Bonus Multiplier" entry, the arbiter repository's
+     `AGENTS.md`. Scripts here that read `bonusFactor()` no longer read the deployed testnet
+     aggregator's setting, which is still `bonusMultiplier()`.
 
 3. **M+ tolerates at least one missing commit** (decided 2026-12-15). The commit phase closes early
    at the M+-th commit. Today M+ = M + ceil((K - M) / 2), which is K - floor((K - M) / 2): the round

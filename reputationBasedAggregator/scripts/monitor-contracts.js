@@ -23,7 +23,7 @@ async function monitor(ctx, { log = console.log } = {}) {
     const aggAddr = await agg.getAddress();
     const [owner, paused, maxJury, maxTimeout, tPlus, bonus, perReq, gas, floor, maxFee, drawFees, promoteFees, priority, window, rounds, head, pool, balance] =
       await Promise.all([
-        agg.owner(), agg.paused(), agg.maxJury(), agg.maxTimeout(), agg.tPlus(), agg.bonusMultiplier(), agg.settlePerRequest(),
+        agg.owner(), agg.paused(), agg.maxJury(), agg.maxTimeout(), agg.tPlus(), agg.bonusFactor(), agg.settlePerRequest(),
         agg.dispatchGas(), agg.spreadFloor(), agg.maxOracleFee(), agg.drawRewardFees(), agg.promoteRewardFees(),
         agg.requesterDrawPriority(), agg.revealWindow(), agg.roundCount(), agg.settleHead(), agg.ethOwed(ethers.ZeroAddress),
         provider.getBalance(aggAddr),
@@ -32,7 +32,7 @@ async function monitor(ctx, { log = console.log } = {}) {
     log(`ReputationAggregator ${aggAddr}`);
     log(`  owner ${owner}${paused ? "   PAUSED" : ""}`);
     log(`  limits: juries up to K = ${maxJury}, timeouts up to ${maxTimeout} s, T+ ${tPlus} s, fee ceiling ${eth(maxFee)}`);
-    log(`  bonus x${bonus}, draw reward ${drawFees} fees (requester first for ${priority} s), promote reward ${promoteFees} fee(s), reveal window ${window} s`);
+    log(`  bonus factor ${Number(bonus) / 10} (a clustered reveal gets its fee x factor x K / P), draw reward ${drawFees} fees (requester first for ${priority} s), promote reward ${promoteFees} fee(s), reveal window ${window} s`);
     log(`  settles ${perReq} x K slots per request, dispatch gas ${gas}, spread floor ${floor}`);
     log(`  rounds ${rounds}, settle queue head ${head}, balance ${eth(balance)}, arbiter pool ${eth(pool)}`);
     const approved = await keeper.isContractApproved(aggAddr);

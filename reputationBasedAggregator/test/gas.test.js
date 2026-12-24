@@ -81,7 +81,7 @@ describe("gas and cost (300-arbiter pool)", function () {
       expect(await core.agg.dispatchGas()).to.equal(250_000n);   // the deployed default
       const snapAll = await takeSnapshot();                       // a trial value must not reach the other tests
       if (TRY_DISPATCH_GAS !== 250_000n) {
-        await core.agg.setParams(await core.agg.bonusMultiplier(), await core.agg.settlePerRequest(), TRY_DISPATCH_GAS,
+        await core.agg.setParams(await core.agg.bonusFactor(), await core.agg.settlePerRequest(), TRY_DISPATCH_GAS,
           await core.agg.spreadFloor(), await core.agg.maxOracleFee());
       }
       await core.agg.setLimits(50, 3600, 155);

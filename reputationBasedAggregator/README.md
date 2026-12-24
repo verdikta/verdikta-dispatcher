@@ -242,8 +242,11 @@ timeout), so one deployment serves every class. Local networks get a `MockLinkTo
 - **Credit covers only what `msg.value` does not.** Any excess value returns to credit, so the escrow
   is exactly `maxTotalFee`.
 - **The fee floor (item 8).** The request carries `minFee` next to the ceiling `maxFee`.
-  - **Payment.** Each juror is paid `max(posted fee, minFee)`, and its bonus is B times that. So
-    every attempt costs at least K × `minFee`, and with a cluster about B × P × `minFee` more.
+  - **Payment.** Each juror is paid `max(posted fee, minFee)`, and a clustered reveal's bonus is
+    that × B × K / P, with B = `bonusFactor` / 10 (default 1.0) and K and P the round's own. So
+    every attempt costs at least K × `minFee`, and with a cluster about B × K × `minFee` more: at
+    B = 1 a round's bonuses total its base fees. The source's rule since 2026-12-24 (TODO item 2);
+    the deployed contracts pay 3 × the paid fee whatever the jury.
     `BasePayment` and `getSlot(...).fee` show the amount paid; the posted fee is the keeper's.
   - **Eligibility uses the ceiling only**, as before. The floor may exceed the ceiling and the
     global `maxOracleFee`: the ceiling keeps expensive arbiters out of selection, and doesn't limit
@@ -251,7 +254,7 @@ timeout), so one deployment serves every class. Local networks get a `MockLinkTo
   - **Beacons get the floor too.** A used beacon is paid `max(eff, minFee)`, like a juror.
   - **Rewards are not on the floor.** The draw and promote rewards stay on the ceiling, so a
     requester that draws its own round gets none of the floor back.
-  - **The escrow** is `max(eff, minFee) × (K + B×P [+ quorum]) + eff × (draw + promote rewards)`. It
+  - **The escrow** is `max(eff, minFee) × (K + B×K [+ quorum]) + eff × (draw + promote rewards)`. It
     must fit in 88 bits, the narrowest credited total; otherwise the request reverts `BadInput`.
   - **Selection scores the fee the requester pays.** Below the floor every arbiter costs the same,
     so a near-zero posted fee wins no extra weight.

@@ -38,10 +38,10 @@ module.exports = async ({ ethers, getNamedAccounts, deployments, network }) => {
   console.log(`Configuring aggregator: juries up to K = ${MAX_JURY}, timeouts up to ${MAX_TIMEOUT} s, T+ ${T_PLUS} s`);
   await execute("ReputationAggregator", tx, "setLimits", MAX_JURY, MAX_TIMEOUT, T_PLUS);
 
-  // bonus x3, settle due rounds up to 2 x the request's K slots per request, 250k dispatch stipend,
+  // bonus factor 10 (1.0: a round's bonuses total its K base fees, each its fee x K / P), settle due rounds up to 2 x the request's K slots per request, 250k dispatch stipend,
   // 3-point spread floor, and the ETH fee ceiling: 0.0004 ETH (4e14 wei), the live 0.05 LINK ceiling
   // scaled by /125 (docs 4.6)
-  await execute("ReputationAggregator", tx, "setParams", 3, 2, 250_000, 30_000, ethers.parseEther("0.0004"));
+  await execute("ReputationAggregator", tx, "setParams", 10, 2, 250_000, 30_000, ethers.parseEther("0.0004"));
 
   console.log("Aggregator configured.");
   // Run once per network (hardhat-deploy records the id below in deployments/<network>/.migrations.json).

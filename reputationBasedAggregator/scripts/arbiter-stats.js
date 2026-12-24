@@ -99,7 +99,7 @@ async function collectData(opts) {
 
   // ---- aggregator and keeper settings (the jury is each request's: see `juries` below) ----
   const cfg = { keeper: await keeper.getAddress() };
-  for (const [k, fn] of Object.entries({ bonus: "bonusMultiplier", maxOracleFee: "maxOracleFee", tPlus: "tPlus", revealWindow: "revealWindow" })) {
+  for (const [k, fn] of Object.entries({ bonus: "bonusFactor", maxOracleFee: "maxOracleFee", tPlus: "tPlus", revealWindow: "revealWindow" })) {
     cfg[k] = (await agg[fn]()).toString();
   }
   const pts = await keeper.points();
@@ -489,7 +489,7 @@ function analyze(argv) {
     min_score_for_selection: weights.length ? Math.min(...weights) : undefined,
     max_score_for_selection: weights.length ? Math.max(...weights) : undefined,
     k_commit_poll: Number(cfg.k), m_reveal: Number(cfg.m), n_required: Number(cfg.n), p_cluster: Number(cfg.p),
-    bonus_multiplier: Number(cfg.bonus), response_timeout_s: Number(cfg.timeout),
+    bonus_factor: Number(cfg.bonus) / 10, response_timeout_s: Number(cfg.timeout),
     shortlist_size: cfg.shortlistSize != null ? Number(cfg.shortlistSize) : undefined,
     oracle_fee_eth: fees.length ? quantile(fees, 0.5) : undefined,
     block_time_s: blockTime,

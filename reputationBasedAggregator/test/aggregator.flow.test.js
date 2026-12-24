@@ -886,22 +886,22 @@ describe("ReputationAggregator flow (items 14, 9 and 11)", function () {
   });
 
   describe("fee floor (item 8)", () => {
-    const B = 3n, Pn = 3n, Kn = 6n;   // the default bonus multiplier, and H.JURY's P and K
+    const Kn = 6n, BT = 6n, Bm = 2n;   // H.JURY's K; a round's bonuses in fees at the default factor (1.0 x K); one bonus (K / P = 6 / 3)
     const basePaid = (rcpt) => eventArgs(rcpt, "BasePayment").map((a) => a.amount);
 
     it("maxTotalFee: a floor at or below the ceiling changes nothing; above it, jurors are sized on the floor and rewards on the ceiling", async () => {
       const plain = await H.quote(agg, H.MAX_FEE, 0, false);
-      expect(plain).to.equal(H.MAX_FEE * (Kn + B * Pn + 3n));                  // + draw (2) and promote (1) rewards
+      expect(plain).to.equal(H.MAX_FEE * (Kn + BT + 3n));                  // + draw (2) and promote (1) rewards
       expect(await H.quote(agg, H.MAX_FEE, H.MAX_FEE, false)).to.equal(plain);
       expect(await H.quote(agg, H.MAX_FEE, H.MAX_FEE / 2n, false)).to.equal(plain);
       const f = 10n * H.MAX_FEE;                                               // above the ceiling: allowed
-      expect(await H.quote(agg, H.MAX_FEE, f, false)).to.equal(f * (Kn + B * Pn) + H.MAX_FEE * 3n);
+      expect(await H.quote(agg, H.MAX_FEE, f, false)).to.equal(f * (Kn + BT) + H.MAX_FEE * 3n);
       // the global ceiling applies to the requester's ceiling, never to the floor
-      await agg.setParams(3, 2, 250_000, 30_000, H.MAX_FEE / 2n);
-      expect(await H.quote(agg, H.MAX_FEE, f, false)).to.equal(f * (Kn + B * Pn) + (H.MAX_FEE / 2n) * 3n);
+      await agg.setParams(10, 2, 250_000, 30_000, H.MAX_FEE / 2n);
+      expect(await H.quote(agg, H.MAX_FEE, f, false)).to.equal(f * (Kn + BT) + (H.MAX_FEE / 2n) * 3n);
     });
 
-    it("a floor above every posted fee (and above the ceiling) pays each juror the floor and each cluster member B x the floor; the rest is refunded", async () => {
+    it("a floor above every posted fee (and above the ceiling) pays each juror the floor and each cluster member K / P x the floor; the rest is refunded", async () => {
       const f = 10n * H.MAX_FEE;
       const required = await H.quote(agg, H.MAX_FEE, f, false);
       const c0 = await agg.ethOwed(requester.address);
@@ -913,9 +913,9 @@ describe("ReputationAggregator flow (items 14, 9 and 11)", function () {
       }
       const [phase, , , , received, base, bonus, reward] = await agg.getRoundInfo(r.aggId);
       expect(phase).to.equal(7n);
-      expect([received, base, bonus, reward]).to.deep.equal([required, Kn * f, Pn * B * f, 3n * H.MAX_FEE]);
+      expect([received, base, bonus, reward]).to.deep.equal([required, Kn * f, BT * f, 3n * H.MAX_FEE]);
       // the requester drew within 30 s (2 x the ceiling) and gets back everything not paid out
-      expect((await agg.ethOwed(requester.address)) - c0).to.equal(required - Kn * f - Pn * B * f - H.MAX_FEE);
+      expect((await agg.ethOwed(requester.address)) - c0).to.equal(required - Kn * f - BT * f - H.MAX_FEE);
     });
 
     it("a floor between posted fees: an arbiter above it is paid its own fee, one below is paid the floor", async () => {
@@ -931,8 +931,55 @@ describe("ReputationAggregator flow (items 14, 9 and 11)", function () {
       }
     });
 
+    it("bonus (TODO item 2): each clustered reveal gets its paid fee x bonusFactor / 10 x K / P, and the escrow holds (1 + factor) x K fees", async () => {
+      expect(await agg.bonusFactor()).to.equal(10n);
+      // the escrow no longer depends on P: Small 12 fees, Medium 16, Large 42, Jumbo 100, plus the 3 reward fees
+      for (const [K, P, fees] of [[6, 3, 12n], [8, 3, 16n], [21, 10, 42n], [50, 17, 100n]]) {
+        expect(await agg.maxTotalFee(H.MAX_FEE, 0, false, K, P)).to.equal(H.MAX_FEE * (fees + 3n));
+        expect(await agg.maxTotalFee(H.MAX_FEE, 0, false, K, 1)).to.equal(H.MAX_FEE * (fees + 3n));
+      }
+      const bonuses = async (r) => (await agg.queryFilter(agg.filters.BonusPayment(r.aggId))).map((e) => e.args.amount);
+      // Small 6/3: K / P = 2 fees each, 6 in total = the 6 base fees
+      let r = await drv.fullRound();
+      expect(await bonuses(r)).to.deep.equal(Array(3).fill(Bm * H.FEE));
+      expect((await agg.getRoundInfo(r.aggId))[6]).to.equal(BT * H.FEE);
+      // Medium 8/3: 8 / 3 fees each, rounded down; what the division drops is refunded with the rest
+      const c0 = await agg.ethOwed(requester.address);
+      const required = await agg.maxTotalFee(H.MAX_FEE, 0, false, 8, 3);
+      r = await drv.fullRound({ request: { jury: H.jury(8, 5, 4, 3), value: required } });
+      const each = H.FEE * 8n / 3n;
+      expect(await bonuses(r)).to.deep.equal(Array(3).fill(each));
+      const [, , , , received, base, bonus, reward] = await agg.getRoundInfo(r.aggId);
+      expect([received, base, bonus]).to.deep.equal([required, 8n * H.FEE, 3n * each]);
+      expect((await agg.ethOwed(requester.address)) - c0).to.equal(required - base - bonus - reward + 2n * H.MAX_FEE);   // it drew: + the draw reward
+      // one seat, one reveal (N = P = 1): the reveal's bonus is K = 1 fee
+      r = await drv.fullRound({ request: { jury: H.jury(1, 1, 1, 1) } });
+      expect(await bonuses(r)).to.deep.equal([H.FEE]);
+    });
+
+    it("bonusFactor is the owner's, in tenths and at most 200; a round keeps the factor of its request and its escrow covers it", async () => {
+      const p = async (f) => [f, await agg.settlePerRequest(), await agg.dispatchGas(), await agg.spreadFloor(), await agg.maxOracleFee()];
+      await expect(agg.setParams(...(await p(201)))).to.be.revertedWithCustomError(agg, "InvalidConfig");
+      await agg.setParams(...(await p(200)));
+      expect(await agg.maxTotalFee(H.MAX_FEE, 0, false, 6, 3)).to.equal(H.MAX_FEE * (6n + 120n + 3n));
+      await agg.setParams(...(await p(15)));                                   // 1.5: bonuses total 9 fees on 6/3
+      expect(await H.quote(agg, H.MAX_FEE, 0, false)).to.equal(H.MAX_FEE * (6n + 9n + 3n));
+      const x = await drv.request();                                           // escrowed at 1.5
+      await agg.setParams(...(await p(0)));                                    // no bonus for later requests
+      expect(await H.quote(agg, H.MAX_FEE, 0, false)).to.equal(H.MAX_FEE * (6n + 3n));
+      await drv.answerAll(x);
+      for (let sl = 0; sl < 6; sl++) await drv.commit(x, sl, H.vec(600_000));
+      await drv.promote(x);
+      for (const sl of drv.promotedSlots(x).slice(0, 4)) await drv.reveal(x, sl);
+      const paid = (await agg.queryFilter(agg.filters.BonusPayment(x.aggId))).map((e) => e.args.amount);
+      expect(paid).to.deep.equal(Array(3).fill(3n * H.FEE));                   // fee x 1.5 x 6 / 3
+      const y = await drv.fullRound();
+      expect((await agg.getRoundInfo(y.aggId))[6]).to.equal(0n);
+      expect((await agg.queryFilter(agg.filters.BonusPayment(y.aggId))).length).to.equal(0);
+    });
+
     it("rejects a floor whose escrow would not fit in 88 bits (the narrowest credited total)", async () => {
-      const f = 2n ** 88n / 15n;                                               // x (K + B x P) = 15, plus the rewards, passes 2^88
+      const f = 2n ** 88n / 12n;                                               // x (K + 1.0 x K) = 12, plus the rewards, passes 2^88
       await expect(agg.connect(requester).requestAIEvaluationWithApproval(["Qm"], "", 500, H.MAX_FEE, f, H.BASE_COST, 5, 1, false, H.JURY))
         .to.be.revertedWithCustomError(agg, "BadInput");
     });
@@ -1327,7 +1374,7 @@ describe("ReputationAggregator flow (items 14, 9 and 11)", function () {
       await expect(scoring.classify([[0n, MAX + 1n], [0n, 0n]], 0)).to.be.revertedWithCustomError(scoring, "OutOfRange");
       await expect(scoring.bestCluster([Array(21).fill(0n), Array(21).fill(1n)], 2)).to.be.revertedWithCustomError(scoring, "OutOfRange");
       await expect(scoring.aggregate([[1n], [2n]], 2, 0, seedOf(1), [0])).to.be.revertedWithCustomError(scoring, "LengthMismatch");
-      const p = [await agg.bonusMultiplier(), await agg.settlePerRequest(), await agg.dispatchGas(), 0, await agg.maxOracleFee()];
+      const p = [await agg.bonusFactor(), await agg.settlePerRequest(), await agg.dispatchGas(), 0, await agg.maxOracleFee()];
       const CAP = 10n ** 12n;      // the aggregator clamps reveals to it; the library's own bound is wider
       await expect(agg.setParams(p[0], p[1], p[2], CAP + 1n, p[4])).to.be.revertedWithCustomError(agg, "InvalidConfig");
       await agg.setParams(p[0], p[1], p[2], CAP, p[4]);

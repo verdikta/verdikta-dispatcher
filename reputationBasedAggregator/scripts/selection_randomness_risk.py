@@ -568,7 +568,7 @@ class Params:
     cluster_rule: str = "best_subset"     # TRUE clustering (TODO item 10); "greedy" = current AggregatorLib
     pass_rule: str = "cluster_mean"       # "broad": at least quota of N counted reveals >= threshold (L')
     quota: int = 0                      # Q for pass_rule "broad"; 0 means Q = P
-    bonus_multiplier: int = 3
+    bonus_factor: float = 1.0           # a clustered reveal's bonus = its fee x bonus_factor x K / P
     shortlist_size: int = 20
     response_timeout_s: float = 300.0
 
@@ -920,7 +920,7 @@ class Sim:
             honest_in = sum(1 for i in mem if not sub[i][2])
             if best is None or m > best[0]:
                 best = (m, honest_in)
-        cost += p.bonus_multiplier * self.fee * best[1]
+        cost += p.bonus_factor * p.k_commit_poll / p.p_cluster * self.fee * best[1]
         return best[0] >= (self.quota if self.broad else p.threshold), cost
 
     # ---------- beacon helpers ----------
@@ -1279,7 +1279,7 @@ def broad_config_eval(p: Params, K, M, N, Q, P, target, good_true, fee_floor_usd
             honest_in = P - counted  # identical colluders seed the cluster, and all of them join it
         else:
             honest_in = min(P, N - counted)
-        fee_units += w * ((K - c) + ok * p.bonus_multiplier * honest_in)
+        fee_units += w * ((K - c) + ok * p.bonus_factor * K / P * honest_in)
         vote_no = ok * binom_tail(N - counted, q_good, Q)
         withhold = binom_tail(K - c, show, M) * binom_tail(M, show, N) * binom_tail(N, q_good, Q)
         attacked += w * min(vote_no, withhold)
@@ -1301,7 +1301,7 @@ def broad_config_eval(p: Params, K, M, N, Q, P, target, good_true, fee_floor_usd
     delta = ground - free
     return {
         "K": K, "M": M, "N": N, "Q": Q, "P": P, "free": free, "ground": ground, "fee": fee,
-        "total": fee * (K + p.bonus_multiplier * P) + gas(p.request_gas * K / 6 + p.two_phase_extra_gas),
+        "total": fee * (K + p.bonus_factor * K) + gas(p.request_gas * K / 6 + p.two_phase_extra_gas),
         "resubmit": ratio(fee * fee_units + attack_gas, free),
         "sequencer": min(Z / delta if delta > 0 else INF, ratio(fee * fee_units + attack_gas + Z, ground)),
         "complete": complete, "good": complete * binom_tail(N, q_good, Q), "attacked": attacked,
@@ -1328,7 +1328,7 @@ def config_search(p: Params, target, k_max, good_true, fee_floor_usd, min_good=0
           f"noise sd {p.sigma_within}, true {p.true_score:g}, threshold {p.threshold:g}, good submission {good_true:g}")
     pc = lambda v: f"{100 * v:g}%"  # keeps 99.9% from rounding to 100%
     print(f"Constraints: complete >= {pc(min_complete)}, good pass >= {pc(min_good)}, attacked pass >= {pc(min_attacked)}, "
-          f"fee floor {usd(fee_floor_usd)}, bonus {p.bonus_multiplier}x, sequencer bribe {usd(p.z_builder_bribe_usd)}")
+          f"fee floor {usd(fee_floor_usd)}, bonus factor {p.bonus_factor:g}, sequencer bribe {usd(p.z_builder_bribe_usd)}")
     print("=" * 120)
     found = {"either": {}, "sequencer": {}}
     for K in range(4, k_max + 1):

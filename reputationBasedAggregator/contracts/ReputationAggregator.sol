@@ -169,7 +169,7 @@ contract ReputationAggregator is Ownable, ReentrancyGuardTransient, Pausable {
         uint96 ethReceived;   // s1
         uint96 baseCredited;
         uint40 windowEnd;     // T+ of the request until the draw, then draw time + T+
-        uint8 bonusMult;
+        uint8 bonusFactor;    // the request's bonusFactor, in tenths
         uint8 mPlus;
         uint8 drawFees;       // draw reward in fees, fixed at request (the escrow was sized on it)
         uint96 bonusCredited; // s2
@@ -253,7 +253,11 @@ contract ReputationAggregator is Ownable, ReentrancyGuardTransient, Pausable {
     // ------------------------------------------------------------------ config
     uint8 public maxJury = 50;                 // largest K a request may ask for (keeper shortlist, tx gas)
     uint40 public maxTimeout = 7200;           // longest round timeout a request may ask for
-    uint8 public bonusMultiplier = 3;
+    /// @notice Bonus per clustered reveal = its paid fee x bonusFactor / 10 x K / P of its round, so the
+    ///         P bonuses of a round total bonusFactor / 10 x its K base fees (exactly, at equal fees).
+    ///         In tenths; 10 = bonuses in total equal base fees in total. At most BONUS_UNIT x 20.
+    uint8 public bonusFactor = 10;
+    uint256 private constant BONUS_UNIT = 10;
     uint8 public settlePerRequest = 2;
     uint8 public drawRewardFees = 2;           // drawer reward, in per-arbiter fees
     uint8 public promoteRewardFees = 1;        // promote() caller's reward, so third parties call it
@@ -359,7 +363,7 @@ contract ReputationAggregator is Ownable, ReentrancyGuardTransient, Pausable {
         // beacon contract that answered differently twice could not have a round credit more than it holds
         // (settle would then fail for good; liveness audit 2026-11-30)
         uint256 quorum = withBeacons ? beacons.quorum() : 0;
-        uint256 required = _totalFee(maxFee, minFee, quorum, j.K, j.P);
+        uint256 required = _totalFee(maxFee, minFee, quorum, j.K);
         if (required > type(uint88).max) revert BadInput();   // so every credited total fits its field
         // credit covers only what msg.value does not; any excess value goes back to credit, so the
         // escrow is exactly `required` (a forfeit to the pool never takes more than the round's prepay)
@@ -375,7 +379,7 @@ contract ReputationAggregator is Ownable, ReentrancyGuardTransient, Pausable {
         (r.K, r.M, r.N, r.P) = (j.K, j.M, j.N, j.P);
         r.phase = PH_DRAW;
         r.ethReceived = uint96(required);
-        r.bonusMult = bonusMultiplier;
+        r.bonusFactor = bonusFactor;
         r.drawFees = drawRewardFees;
         r.promoteFees = promoteRewardFees;
         r.beaconFees = uint8(quorum);
@@ -399,22 +403,26 @@ contract ReputationAggregator is Ownable, ReentrancyGuardTransient, Pausable {
         emit RequestAIEvaluation(aggId, cids);
     }
 
-    /// @notice Escrow for one request: juror x (K + B x P [+ beacon quorum if `withBeacons`]) +
+    /// @notice Escrow for one request: juror x (K + K x bonusFactor / 10 [+ beacon quorum if `withBeacons`]) +
     ///         eff x (drawRewardFees + promoteRewardFees); reverts if `withBeacons` and no beacon contract
     ///         is set. eff = min(maxFee, maxOracleFee) is the fee ceiling; juror = max(eff, minFee) bounds
     ///         what a juror or a beacon is paid (item 8). The floor may exceed the ceiling: the ceiling
     ///         limits which arbiters are eligible, not what a requester chooses to pay. The draw and promote
     ///         rewards are paid on eff, so a requester that draws or promotes its own round gets none of
-    ///         the floor back. K and P are the jury the request will ask for.
-    function maxTotalFee(uint256 maxFee, uint256 minFee, bool withBeacons, uint8 K, uint8 P) public view returns (uint256) {
-        return _totalFee(maxFee, minFee, withBeacons ? beacons.quorum() : 0, K, P);
+    ///         the floor back. K is the jury the request will ask for. P no longer enters: the P bonuses
+    ///         of a round total K x bonusFactor / 10 fees whatever P is. It stays in the signature so that
+    ///         callers built for the earlier formula need no change.
+    function maxTotalFee(uint256 maxFee, uint256 minFee, bool withBeacons, uint8 K, uint8 /* P */) public view returns (uint256) {
+        return _totalFee(maxFee, minFee, withBeacons ? beacons.quorum() : 0, K);
     }
 
     /// @dev maxTotalFee for a given beacon quorum (0 without beacons)
-    function _totalFee(uint256 maxFee, uint256 minFee, uint256 quorum, uint8 K, uint8 P) internal view returns (uint256) {
+    function _totalFee(uint256 maxFee, uint256 minFee, uint256 quorum, uint8 K) internal view returns (uint256) {
         uint256 eff = maxFee < maxOracleFee ? maxFee : maxOracleFee;
         uint256 juror = minFee > eff ? minFee : eff;
-        return juror * (uint256(K) + uint256(bonusMultiplier) * P + quorum) + eff * (uint256(drawRewardFees) + promoteRewardFees);
+        // the bonus term is rounded down, and so is each bonus: P x floor(x / P) <= floor(x)
+        return juror * (uint256(K) + quorum) + juror * bonusFactor * K / BONUS_UNIT
+            + eff * (uint256(drawRewardFees) + promoteRewardFees);
     }
 
     // ================================================================== two-phase draw (item 9)
@@ -807,6 +815,10 @@ contract ReputationAggregator is Ownable, ReentrancyGuardTransient, Pausable {
         uint96 bonus;
         bytes memory just;
         uint256 floor_ = r.minFee;
+        // bonus = paid fee x factor x K / P (multiplied first; what the division drops stays in the
+        // unspent prepay and is refunded)
+        uint256 num = uint256(r.bonusFactor) * r.K;
+        uint256 den = BONUS_UNIT * r.P;
         // One write per counted slot: its quality code, and whether it is in the cluster. The cluster's
         // justification CIDs are not stored joined (they are in cids[s] already; getEvaluation joins
         // them): at Jumbo that string was about 25 fresh storage words in the finalizing reveal.
@@ -816,7 +828,7 @@ contract ReputationAggregator is Ownable, ReentrancyGuardTransient, Pausable {
             sl.qcode = codes[i];
             if (!inCl[i]) continue;
             sl.flags |= S_CLUSTER;
-            uint256 b = (sl.fee < floor_ ? floor_ : sl.fee) * r.bonusMult;   // the paid fee (item 8)
+            uint256 b = (sl.fee < floor_ ? floor_ : sl.fee) * num / den;   // on the paid fee (item 8)
             if (b > 0) {
                 ethOwed[sl.payee] += b;
                 bonus += uint96(b);
@@ -1082,16 +1094,16 @@ contract ReputationAggregator is Ownable, ReentrancyGuardTransient, Pausable {
         (maxJury, maxTimeout, tPlus) = (maxJury_, maxTimeout_, tPlus_);
     }
 
-    /// @notice Bonus multiplier (at most 20), rounds settled per request, the per-call dispatch stipend
+    /// @notice Bonus factor in tenths (at most 200, 20 x the base fees), rounds settled per request, the per-call dispatch stipend
     ///         (100k..2M), the quality spread floor and the fee ceiling.
-    function setParams(uint8 bonusMult, uint8 settlePerReq, uint32 dispatchGas_, uint256 spreadFloor_, uint256 maxOracleFee_)
+    function setParams(uint8 bonusFactor_, uint8 settlePerReq, uint32 dispatchGas_, uint256 spreadFloor_, uint256 maxOracleFee_)
         external
         onlyOwner
     {
-        if (bonusMult > 20 || dispatchGas_ < 100_000 || dispatchGas_ > 2_000_000 || spreadFloor_ > MAX_SCORE)
+        if (bonusFactor_ > 20 * BONUS_UNIT || dispatchGas_ < 100_000 || dispatchGas_ > 2_000_000 || spreadFloor_ > MAX_SCORE)
             revert InvalidConfig();
-        (bonusMultiplier, settlePerRequest, dispatchGas, spreadFloor, maxOracleFee) =
-            (bonusMult, settlePerReq, dispatchGas_, spreadFloor_, maxOracleFee_);
+        (bonusFactor, settlePerRequest, dispatchGas, spreadFloor, maxOracleFee) =
+            (bonusFactor_, settlePerReq, dispatchGas_, spreadFloor_, maxOracleFee_);
     }
 
     /// @dev The fee multiples apply to new requests only: each round keeps the fees its escrow was sized on.

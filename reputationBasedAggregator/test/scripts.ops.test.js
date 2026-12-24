@@ -414,7 +414,7 @@ describe("v2 operations scripts", function () {
         fromBlock: first, toBlock: await ethers.provider.getBlockNumber(), log,
       });
       expect(data.meta.version).to.equal(2);
-      expect(data.config).to.include({ k: "6", m: "5", n: "4", p: "3", timeout: "900", bonus: "3", shortlistSize: "60", pointsCap: "1000" });
+      expect(data.config).to.include({ k: "6", m: "5", n: "4", p: "3", timeout: "900", bonus: "10", shortlistSize: "60", pointsCap: "1000" });
       expect(data.juries).to.deep.equal({ "6/5/4/3/900": 3 });
       expect(data.registry.length).to.equal(12);
       expect(data.registry[0]).to.include.keys("oracle", "jobId", "key", "classes", "active", "quality", "timeliness", "fee");
@@ -451,7 +451,7 @@ describe("v2 operations scripts", function () {
       const res = stats.analyze({ dataObject: JSON.parse(JSON.stringify(data, (_, v) => (typeof v === "bigint" ? v.toString() : v))), class: 1, alpha: 500, "outcome-index": 0, "min-obs": 1, "min-rep-dof": 1, top: 5, log });
       expect(res.observations).to.equal(11);
       expect(res.outcomes).to.deep.equal({ finalized: 2, commitTimeout: 0, revealTimeout: 1 });
-      expect(res.params).to.include({ k_commit_poll: 6, m_reveal: 5, n_required: 4, p_cluster: 3, bonus_multiplier: 3, response_timeout_s: 900, shortlist_size: 60 });
+      expect(res.params).to.include({ k_commit_poll: 6, m_reveal: 5, n_required: 4, p_cluster: 3, bonus_factor: 1, response_timeout_s: 900, shortlist_size: 60 });
       // the failed round cost its silent seats their standing: only arbiters still active count
       const active = data.registry.filter((o) => o.active).length;
       expect(active).to.be.within(1, 12);

@@ -122,7 +122,7 @@ comparing the two ABIs and the code that calls them.
 | v1 | v2 |
 |---|---|
 | `requestAIEvaluationWithApproval(cids, addendum, alpha, maxFee, baseCost, scaling, class)` | `(cids, addendum, alpha, maxFee, minFee, baseCost, scaling, class, withBeacons, jury)`: item 8's fee floor after `maxFee` (0 = none), the beacon flag (the class preset: Jumbo on), and the jury `(K, M, N, P, timeout)` (added 2026-11-24: one deployment serves every class) |
-| `maxTotalFee(maxFee)` | `maxTotalFee(maxFee, minFee, withBeacons, K, P)`: `max(eff, minFee) × (K + B×P [+ 2]) + eff × (2 + 1)`, for the jury the request will ask for |
+| `maxTotalFee(maxFee)` | `maxTotalFee(maxFee, minFee, withBeacons, K, P)`: `max(eff, minFee) × (K + B×K [+ 2]) + eff × (2 + 1)`, B = `bonusFactor` / 10, for the jury the request will ask for (P is ignored since 2026-12-24; the deployed contracts use `K + 3×P`) |
 | `K()`, `M()`, `N()`, `P()`, `setConfig` | none: the jury is the request's. `getJury(aggId)` returns a round's `(K, M, N, P, timeout)`; the owner bounds requests with `setLimits(maxJury, maxTimeout, tPlus)` (`maxJury()`, `maxTimeout()`, `tPlus()`) |
 | (none) | `drawJury(aggId)` from block B+2: a passthrough on the wallet, like `startEvaluation`, so the draw reward reaches the hunter. With beacons, call it twice: once to start the stage, then again once 2 beacon values are in |
 | `finalizeEvaluationTimeout(aggId)` | `settle(aggId)` after the round's deadline. Anyone may call it. New requests also settle due rounds, in queue order until `settlePerRequest` × their own K slots are spent (the last may overshoot, so the first due round is always settled), but a round not yet past its deadline stops the walk, so rounds behind a long one can need an explicit `settle` |
