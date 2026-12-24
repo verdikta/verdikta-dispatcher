@@ -542,6 +542,16 @@ Changes to make at the next redeployment of the v2 contracts. Nothing here is im
       commits, promote, finalize, close failed, expire re-run): 6.47M gas spent, two promote
       rewards earned, about 5 view calls per pass for 3 bounties. Ship it as a script, and its
       twin for stake attestation (the site keeper's rules are in `server/src/site/keeper.js`).
+    - **In the applications source since 2026-12-24** (applications `da00eebc`): the
+      direct mode (`VERDIKTA_DIRECT=1`; `_executor.js`, `_transaction-guards.js`,
+      `test/direct.test.js`, documented in `SKILL.md`; the skill's 166 tests pass) and the
+      keeper as `example-bounty-program/onchain/scripts/chain-keeper.js` with a command line,
+      the site keeper's rules (a pass is left to its hunter unless `--finalize-passes`; a result
+      that does not pass waits 300 s; at most 4 sends per step; gas floors and the per-transaction
+      cap) and `integration/test/chainKeeper.test.js` (22 passing in the integration suite). Not
+      run on a live network. Still open from this item: local archive building and pinning for
+      create and submit, the listing from the chain, the start's gas rule, and the
+      stake-attestation twin.
     - **Stake-attestation hunter tool.** No verb for `expire`, `confirm`, `recoverLeftoverEth`,
       or the aggregator's `closeCommits`, `promote`, `settle` and `withdrawEth`. Fixed 2026-12-23
       (applications `db198bbf`): `claim` sent `drawJury` under the 3,000,000 gas bound for light
