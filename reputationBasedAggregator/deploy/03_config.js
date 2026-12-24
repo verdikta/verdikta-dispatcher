@@ -17,7 +17,7 @@ require("dotenv").config();
 
 // the largest jury a request may ask for (Jumbo), the longest timeout, and T+ (item 14's measured 155 s)
 const MAX_JURY = 50;
-const MAX_TIMEOUT = 3600;
+const MAX_TIMEOUT = 7200;
 const T_PLUS = 155;
 
 module.exports = async ({ ethers, getNamedAccounts, deployments, network }) => {

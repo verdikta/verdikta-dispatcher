@@ -211,6 +211,8 @@ Changes to make at the next redeployment of the v2 contracts. Nothing here is im
    Inside the fixed bounds already (`AggregatorLib.MIN_TIMEOUT` 900 s, `MAX_TIMEOUT` one day). With
    the default: the tests and documents that state 3,600 (the arbiter repository's `AGENTS.md`, the
    class presets and analytics pages of the applications).
+   - **In the source since 2026-12-24** (the default, `deploy/03_config.js`, tests). Not deployed:
+     the testnet aggregator still has 3,600, and `docs/` still states it.
 
 2. **Bonus scaled by the jury: each clustered reveal gets its own paid fee x K/P** (decided
    2026-12-15). Today it is `bonusMultiplier` (3) x its own paid fee whatever the jury, a figure
@@ -257,6 +259,27 @@ Changes to make at the next redeployment of the v2 contracts. Nothing here is im
      is, weakens Large (16/18 against 16/19) and Medium, the juries the rule is there for.
    - One line in `drawJury` (`r.mPlus`), the header comment, item 14's text, and the tests that
      expect a 6/5 round to wait for all six commits or T+.
+   - **In the source since 2026-12-24**, with tests; not deployed. Simulated first (the simulator
+     with its M + 1 floor lifted, 6/5 only, 60 days, 3 seeds, cartel 15% mimic, block and force):
+     no change in good or bad work's outcomes or the cartel's share; promotion at 1.5 median
+     latencies against 2.3, the result at 2.8 against 3.8. The simulator's default M+ is now this rule.
+   - **Found while implementing, decided 2026-12-24: the slowest seat of a Small round is now
+     charged `idle`, and `idle` is lowered from 50 to 20.** A commit after the close is ignored,
+     and the seat is then one that did not commit in a finished round (`idle`, owner decision
+     2026-11-28). Under M+ = K no 6/5 seat lost that race; now one does in every full round, as
+     one of 8 already does on Medium and 6 of 50 on Jumbo. A quick model with the simulator's
+     latencies (10% of arbiters 3x slower; not measured latency): an ordinary arbiter is last 11%
+     of the time, a slow one 68%. Per Small round, at 50: ordinary +12.3, slow -27.3, so the slow
+     one reaches 0 and is blocked (24 hours, doubling with each earlier offense, a ban at the
+     third; no stake is burned while `burnPerBlock` is 0 and `burnOnBan` is off, the defaults) in
+     about 18 rounds, where it gained 17 before. At 20: ordinary +15.6, slow -7.0 (about 71
+     rounds), and a key that never commits is blocked after 25 rounds (10 at 50). At 10 the slow
+     one holds its score and a key that never commits collects 50 rounds of base fees. 20 is the
+     size of the gain: a seat that makes the commit in half its rounds holds its score. The
+     simulator does not model `idle`, so the run above does not show this. Not taken: recording
+     a commit that arrives after the close and not charging it.
+   - `idle` 20 is the default in `KeeperState.sol` since 2026-12-24, with tests; not deployed. A
+     deployed keeper's owner can set it with `setPoints`, no redeploy.
 
 4. **T+ scales with the round's timeout** (decided 2026-12-15). T+ is one owner setting (155 s, from
    the general classes' commit latency) for every request, but latency is the class's: a code-review
@@ -272,6 +295,9 @@ Changes to make at the next redeployment of the v2 contracts. Nothing here is im
    - Consumers: anything that shows or waits on the commit window from `tPlus()` alone (the
      analytics pages' "Commit Window (T+)", the round keepers' timing, `scripts/lib/v2-ops.js`): read
      the round's `windowEnd` (`getRoundInfo`) instead.
+   - **In the source since 2026-12-24**, with tests; not deployed. The divisor is a public constant,
+     `T_PLUS_DIVISOR` = 6 (my choice, to keep code size: 1,648 bytes left); an owner setting is
+     still open. The consumers above are not changed.
 
 5. **A Jumbo draw with excluded classes can exceed the per-transaction gas cap: make the exclusion
    check one storage read** (found 2026-12-17; direction decided 2026-12-17, to revisit before the

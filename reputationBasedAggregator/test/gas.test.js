@@ -23,7 +23,7 @@ const CLASSES = [
   { name: "Jumbo (50/38/27/17), beacons, one-number answers", K: 50, M: 38, N: 27, P: 17, timeout: 900, tPlus: 155, beacons: true, scalar: true },
   { name: "Jumbo (50/38/27/17), 20-outcome answers (the most a reveal may hold)", K: 50, M: 38, N: 27, P: 17, timeout: 900, tPlus: 155, outcomes: 20 },
 ];
-const mPlus = (c) => c.M + Math.ceil((c.K - c.M) / 2);
+const mPlus = (c) => (c.K === c.M ? c.K : c.K - Math.max(1, Math.floor((c.K - c.M) / 2)));
 const vecs = (sl) => H.vec(600_000 + (sl % 5) * 10_000);
 const scalars = (sl) => [BigInt(600_000 + (sl % 5) * 10_000)];   // one-number answers (exact 1-D cluster)
 const wide = (sl) => Array.from({ length: 20 }, (_, k) => BigInt(780_000 + ((sl * 7919 + k * 104729) % 60_000)));

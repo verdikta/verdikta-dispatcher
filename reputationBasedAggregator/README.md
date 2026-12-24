@@ -85,7 +85,7 @@ keeper and `JuryBeacons` and wires the three:
   `TREASURY_ADDRESS` is no longer read.
 
 `03_config.js` sets the bounds a request's jury must keep to (`setLimits`: K up to 50, timeouts up to
-3,600 s, T+ 155 s) and the shared parameters. Each request carries its own jury (K/M/N/P and the
+7,200 s, T+ 155 s) and the shared parameters. Each request carries its own jury (K/M/N/P and the
 timeout), so one deployment serves every class. Local networks get a `MockLinkToken` and a `TestToken`.
 
 ## Behaviour worth knowing

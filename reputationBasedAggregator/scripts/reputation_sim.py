@@ -175,8 +175,8 @@ def build_parser():
            "that arrive within --commit-window (if fewer than M arrive in time, the earliest late ones fill up); "
            "hybrid: promote M drawn at random from the commits so far as soon as there are M+ commits, or "
            "once --commit-window (T+) has passed and there are at least M")
-    a("--m-plus-slack", type=int, default=None, help="hybrid: M+ = K - this (never below M + 1); default "
-                                                     "M+ = M + ceil((K - M) / 2), halfway from M to K")
+    a("--m-plus-slack", type=int, default=None, help="hybrid: M+ = K - this (never below M); default "
+                                                     "the contract's M+ = K - max(1, (K - M) // 2), never below M")
     a("--commit-window", type=float, default=None, help="commit window for --commit-select random (T+ for hybrid), in "
                                                          "median-latency units (default --on-time)")
     a("--eps-commit", type=float, default=0.01, help="honest transient miss rate per commit")
@@ -624,8 +624,8 @@ def run(p):
         need = {"force": Qq, "low": N - Qq + 1, "silent": M - N + 1, "abstain": K - M + 1}
         # what the cartel can count on before committing: under the race, every seated colluder is
         # promoted (they commit instantly); under random promotion about M/K of them are.
-        m_plus = (M + -(-(K - M) // 2)) if p["m_plus_slack"] is None else K - p["m_plus_slack"]
-        m_plus = min(K, max(M + 1, m_plus))
+        m_plus = (K - max(1, (K - M) // 2)) if p["m_plus_slack"] is None else K - p["m_plus_slack"]
+        m_plus = min(K, max(M, m_plus))
         exp_prom = c_jury * M / (m_plus if hyb else K) if rnd else c_jury
         lever = p["lever"]
         act = "mimic"

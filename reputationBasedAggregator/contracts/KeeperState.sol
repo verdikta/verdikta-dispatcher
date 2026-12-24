@@ -124,7 +124,7 @@ abstract contract KeeperState {
         uint16 nocommit; // -400 dispatched, no commit, round failed for lack of commits, at least half of K committed
         uint16 start;  // 500
         uint16 cap;    // 1000
-        uint16 idle;   // -50  dispatched, no commit, round finished with a result
+        uint16 idle;   // -20  dispatched, no commit, round finished with a result
     }
 
     struct Selected {
@@ -167,7 +167,7 @@ abstract contract KeeperState {
     ///      pool pick reads it as of the request block
     SlotList internal reg;
 
-    Points public points = Points(20, 50, 200, 500, 400, 500, 1000, 50);
+    Points public points = Points(20, 50, 200, 500, 400, 500, 1000, 20);
     uint256 public stakeRequirement = 100e18;
     uint40 public lockDuration = 24 hours;
     uint40 public decayPeriod = 90 days;

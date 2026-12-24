@@ -44,7 +44,7 @@ describe("ReputationKeeper rules (item 14)", function () {
   });
 
   describe("Table 1: points per event", () => {
-    it("starts at 500/500 and applies +20 / -200 / -500 / -400 / -50 timeliness and +20 / -50 / -200 quality", async () => {
+    it("starts at 500/500 and applies +20 / -200 / -500 / -400 / -20 timeliness and +20 / -50 / -200 quality", async () => {
       const k = arbs.slice(0, 8).map((a) => a.key);
       await apply(k, [
         H.code(H.T.DELIVERED, H.Q.CLOSE),
@@ -57,8 +57,8 @@ describe("ReputationKeeper rules (item 14)", function () {
         H.code(H.T.NOCOMMIT_FINISHED),
       ]);
       const got = await Promise.all(k.map(async (x) => { const a = await info(x); return [Number(a.timeliness), Number(a.quality)]; }));
-      expect(got).to.deep.equal([[520, 520], [520, 450], [520, 300], [300, 500], [0 + 500, 500], [100, 500], [500, 500], [450, 500]]);
-      expect([...(await keeper.points())].map(Number)).to.deep.equal([20, 50, 200, 500, 400, 500, 1000, 50]);
+      expect(got).to.deep.equal([[520, 520], [520, 450], [520, 300], [300, 500], [0 + 500, 500], [100, 500], [500, 500], [480, 500]]);
+      expect([...(await keeper.points())].map(Number)).to.deep.equal([20, 50, 200, 500, 400, 500, 1000, 20]);
       // -500 from 500 reaches 0: blocked and restarted at 500 (checked in Table 2 below); -400 does not
       expect((await info(k[4])).offenses).to.equal(1n);
       expect((await info(k[5])).offenses).to.equal(0n);

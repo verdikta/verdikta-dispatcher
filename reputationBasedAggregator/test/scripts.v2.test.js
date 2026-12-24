@@ -115,9 +115,8 @@ describe("v2 diagnostic scripts", function () {
       round = await drv.request();
       await drv.answerAll(round);
       const slots = Object.keys(round.slots).map(Number).sort((a, b) => a - b);
+      // 9/8: M+ = 8, so the 8th commit closes the phase
       for (const sl of slots.slice(0, 8)) await drv.commit(round, sl, H.vec(600_000 + (sl % 3) * 10_000));
-      await time.increase(Number(await agg.tPlus()) + 1);
-      await drv.closeCommits(round);
       await drv.commit(round, slots[8], H.vec(600_000));        // phase CLOSING: ignored
       await drv.promote(round);
       prom = drv.promotedSlots(round).sort((a, b) => a - b);

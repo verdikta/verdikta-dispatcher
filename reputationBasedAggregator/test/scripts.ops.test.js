@@ -423,7 +423,7 @@ describe("v2 operations scripts", function () {
       for (const round of [a, b]) {
         const r = by[round.aggId.toLowerCase()];
         expect(r.selected.length).to.equal(6);
-        expect(r.commits.length).to.equal(6);
+        expect(r.commits.length).to.equal(5);                 // 6/5: the 5th commit closes the phase (M+ = 5)
         expect(r.reveals.length).to.equal(5);
         expect(r.reveals.filter((v) => v.late).length).to.equal(1);
         expect(r.fulfilled.aggregated.length).to.equal(2);
@@ -531,7 +531,7 @@ describe("v2 operations scripts", function () {
       const h = await history(ctx, BigInt(round.aggId).toString(), { log });
       expect(h.phase).to.equal(V2.PH.SETTLED);
       expect(h.result.scores.length).to.equal(2);
-      expect(h.summary).to.include({ dispatched: 6, committed: 6, promoted: 5, revealed: 5 });
+      expect(h.summary).to.include({ dispatched: 6, committed: 5, promoted: 5, revealed: 5 });
       const names = h.events.map((x) => x.e.name);
       for (const n of ["RequestAIEvaluation", "JuryDrawn", "CommitReceived", "CommitPhaseComplete", "RevealReceived", "FulfillAIEvaluation", "RoundSettled"]) {
         expect(names, n).to.include(n);
@@ -541,7 +541,7 @@ describe("v2 operations scripts", function () {
       const t = text();
       expect(t).to.match(/Round 1 \(0x0+1\): settled/);
       expect(t).to.match(/jury 6\/5\/4\/3, timeout 900 s/);
-      expect(t).to.match(/commits 6\/6, promoted 5\/5, reveals 5 \(needs 4\)/);
+      expect(t).to.match(/commits 5\/6, promoted 5\/5, reveals 5 \(needs 4\)/);
       expect(t).to.match(/reveal, slot \d+ \(after the result: (close|off|far)\)/);
       expect(t).to.match(/dispatched, committed, promoted, revealed, counted, cluster {2}\[close\]/);
       expect(t).to.match(/Result: \d+, \d+/);
