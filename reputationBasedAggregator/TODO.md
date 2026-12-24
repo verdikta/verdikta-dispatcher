@@ -444,6 +444,8 @@ Changes to make at the next redeployment of the v2 contracts. Nothing here is im
       which only the site's server starts (`workflow_dispatch` with its GitHub token:
       `stake-attestation/docs/builder-kms-signing.md`). With the site down, existing listings and
       claims go on and no new judgeable listing can be made. The hunter side has no such dependency.
+      The tool's `maker request` (2026-12-19, `tool/src/maker/request.js`) is the same route from
+      a command line: it asks the site to build and sign.
     - **Options, each simulated unless marked.**
       | Option | Removes | Simulated result | Cost and consequences |
       |---|---|---|---|
@@ -470,7 +472,10 @@ Changes to make at the next redeployment of the v2 contracts. Nothing here is im
       `scripts/deployments.json` (`NOT_DEPLOYED`), no `onchain/deployments/` in either application,
       blank `.env.example` files, `docs/user-guide.md` ("not deployed yet"). The stake-attestation
       tool takes `--contract` with no default, and `agents.txt` sends agents to the site's
-      `/api/status`. This folder's `deployments/base_sepolia/` is the only real record.
+      `/api/status`. This folder's `deployments/base_sepolia/` is the only real record. Stake
+      attestation has had a read-only check of a deployment against its build since 2026-12-18
+      (`onchain/scripts/verify-deployment.js`), but the deployment record it reads is not
+      committed.
     - **Simulated.** The metadata CID at the end of each contract's bytecode equals the CID of the
       build's metadata JSON, for `BountyEscrow`, its lens, `StakeAttestation` and
       `ReputationAggregator` (`discovery/abi-from-address.js`). So the full ABI can be recovered
@@ -501,14 +506,21 @@ Changes to make at the next redeployment of the v2 contracts. Nothing here is im
       rewards earned, about 5 view calls per pass for 3 bounties. Ship it as a script, and its
       twin for stake attestation (the site keeper's rules are in `server/src/site/keeper.js`).
     - **Stake-attestation hunter tool.** No verb for `expire`, `confirm`, `recoverLeftoverEth`,
-      or the aggregator's `closeCommits`, `promote`, `settle` and `withdrawEth`. `claim` sends
-      `drawJury` with a ceiling of 3,000,000 gas (`context.js:38`), and a 12-seat draw measured
-      2.56M used and 2.76M estimated, 3.45M with the tool's quarter on top: on a Large or Jumbo
-      listing the tool cannot draw, and an undrawn round forfeits its prepay. From the bounty
-      suite's measurements and the tool's code; not run on a stake-attestation listing.
-    - **A maker's command line.** None exists. The pieces are in the server and the browser
-      (`listParams.js`, `archives.js`, `statement.js`, `client/src/lib/disclosure.js`, `check.js`);
-      it depends on item 11 for a signature.
+      or the aggregator's `closeCommits`, `promote`, `settle` and `withdrawEth`. Fixed 2026-12-23
+      (applications `db198bbf`): `claim` sent `drawJury` under the 3,000,000 gas bound for light
+      calls, and a 12-seat draw is estimated at 2.76M, 3.47M with the tool's margin, so the tool
+      could not draw on a Large or Jumbo listing and the undrawn round's prepay was lost. The draw
+      now has the tool's 15,000,000 bound. Tested with a node answering a 50-seat estimate; a
+      real Large or Jumbo draw on a stake-attestation listing has not been run.
+    - **A maker's command line** (corrected 2026-12-24: the study of 2026-12-22 read a checkout
+      of 2026-12-16 and said none existed). `verdikta-attest maker` has existed since 2026-12-19
+      (`tool/src/maker/`). `keygen`, `open`, `status`, `renew`, `top-up`, `hold`, `roll-forward`,
+      `close`, `withdraw`, `read`, `flag`, `release` and `due` make no call to the site. Two
+      verbs need it: `request` (the build and signature, item 11), and `dispute`, which pins the
+      maker's statement through the site and reads the site's keeper state first
+      (`maker/claims.js`, `keeperDrives`). To do: `dispute` pins with the tool's own pinner, and
+      can go ahead without the site's keeper when the maker says a keeper of their own will
+      drive the round.
     - **Estimates were honest in simulation.** The bounty suite sends every call with gasLimit =
       `eth_estimateGas` and all 21 scenarios pass, `closeFailedRound` included, so the skill's
       2.5M floor is a margin, not a need (`bounty-integration-run.txt`). The same run shows the
@@ -522,8 +534,12 @@ Changes to make at the next redeployment of the v2 contracts. Nothing here is im
     formats; pinning (both the package and the rubric; re-pinning by CID); how to read results.
     Starting points and their gaps: `example-bounty-program/DEVELOPER-GUIDE.md:494` (no write
     calls, no gas, no addresses), `docs/user-guide.md:259` (its script never withdraws and lacks
-    `withdrawEth` and `cancelUnsealed`), stake attestation's `agents.txt` (views only, nothing for
-    makers, starts from the site's API). Check the documents' "8,191 blocks is about 27 minutes"
+    `withdrawEth` and `cancelUnsealed`), stake attestation's `agents.txt` (corrected 2026-12-24:
+    since 2026-12-19 it has a maker's part, M1 to M18, with each call and its value, and it lists
+    the calls the site's keeper sends and says anyone may send them. Its gaps: the contract
+    address and the events come from the site's API, the aggregator's own steps of a round
+    (`closeCommits`, `promote`) are not given as calls to send, and it has no gas rule for a
+    call sent without the tool). Check the documents' "8,191 blocks is about 27 minutes"
     against Base's block time.
 15. **Contract additions that make use without the websites easy (proposed 2026-12-22 from the
     study; none built, sizes from the current artifacts).**
