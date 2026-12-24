@@ -1,0 +1,46 @@
+# The Foundry build of the reputation aggregator v2 contracts (reputationBasedAggregator/contracts), and of
+# nothing else in this repository. It is at the root because a Verdikta Verifiers stake listing runs plain
+# `forge build` and `forge test` from there. Hardhat (reputationBasedAggregator/hardhat.config.js) stays the
+# build that tests and deploys; this one compiles the same contracts with Hardhat's settings, and CI
+# (.github/workflows/aggregator-foundry.yml) fails unless the two builds give the same runtime code.
+# See reputationBasedAggregator/foundry/README.md.
+[profile.default]
+src = "reputationBasedAggregator/contracts"
+test = "reputationBasedAggregator/foundry/test"
+script = "reputationBasedAggregator/foundry/script"
+libs = ["reputationBasedAggregator/foundry/lib"]
+out = "reputationBasedAggregator/foundry/out"
+cache_path = "reputationBasedAggregator/foundry/cache"
+
+# Hardhat's settings (reputationBasedAggregator/hardhat.config.js): solc 0.8.30, optimizer on with 20 runs,
+# viaIR, EVM cancun. CI compares the runtime code of both builds (foundry/ci/compare-bytecode.js).
+solc_version = "0.8.30"
+auto_detect_solc = false
+optimizer = true
+optimizer_runs = 20
+via_ir = true
+evm_version = "cancun"
+
+# The vendored files only (reputationBasedAggregator/foundry/lib/vendored.json), found through one include
+# path and no remapping: `@openzeppelin/contracts/...` and `forge-std/...` are folders of lib/. forge keeps
+# its remappings in its cache file as absolute paths and discards the cache when they change, and the
+# arbiters' runner builds a listing in another folder than the one its image was built in: with a remapping,
+# every claim's build would compile every contract again.
+auto_detect_remappings = false
+remappings = []
+include_paths = ["reputationBasedAggregator/foundry/lib"]
+# Hardhat's TemplateCheck imports Chainlink's client library, which this build does not vendor; no Foundry
+# test uses it.
+skip = ["reputationBasedAggregator/contracts/test/TemplateCheck.sol"]
+# With dynamic test linking on, a source file added or removed makes forge discard its whole cache: one new
+# test file would compile every contract again. Off, a new test file is compiled alone.
+dynamic_test_linking = false
+
+# No FFI and no RPC endpoint. The one file permission lets VendoredFiles.t.sol read and hash the vendored files.
+ffi = false
+fs_permissions = [{ access = "read", path = "./reputationBasedAggregator/foundry/lib" }]
+
+# forge lints on every build by default: style advice on the contracts, which this build never changes, in
+# every build log. Off; `forge lint` still runs it.
+[lint]
+lint_on_build = false
