@@ -26,7 +26,7 @@ A round goes through these steps, each started by a transaction that anyone may 
 
 1. **Request** (block B). `requestAIEvaluationWithApproval` checks the jury, escrows the ETH and records the query. No arbiter is chosen yet.
 2. **Draw** (from block B+2). `drawJury(aggId)` draws K arbiters with the seed `keccak256(aggId, blockhash(B+1))` and the keeper's state as of block B, so nobody can predict or re-roll the jury when the request is signed (item 9). It sends each arbiter a commit request and credits its base fee. With beacons, the first `drawJury` starts the beacon stage and a second one draws the jury once the beacon values are in (see [JuryBeacons](jury-beacons.md)).
-3. **Commit.** Each arbiter returns a commit hash. The commit phase closes at the M+-th commit, where M+ = M + ceil((K − M) / 2), or at the first commit after T+ (`tPlus()`, 155 s after the draw) once at least M commits are in. If no commit arrives after T+, `closeCommits(aggId)` closes it (item 14).
+3. **Commit.** Each arbiter returns a commit hash. The commit phase closes at the M+-th commit, where M+ = K − max(1, floor((K − M) / 2)), never below M (Small 6/5: 5, Medium 8/5: 7, Large 21/16: 19, Jumbo 50/38: 44), or at the first commit after the round's T+ (`tPlus()`, 155 s, or a sixth of the round's timeout, whichever is longer, counted from the draw) once at least M commits are in. In a Small round the fifth commit therefore closes the phase, and a sixth commit arriving later is ignored. If no commit arrives after T+, `closeCommits(aggId)` closes it (item 14).
 4. **Promote** (from block C+2, where C is the block that closed the commit phase). `promote(aggId)` picks M of all commits at random with `keccak256(aggId, "promote", blockhash(C+1))` and sends those arbiters reveal requests. Answering early earns nothing, and the arbiter that closes the phase cannot predict the draw.
 5. **Reveal.** The N-th counted reveal finalizes the round: the counted reveals are clustered, the P clustered reveals are averaged into the result, the clustered arbiters are paid a bonus, and the unspent prepay is credited back to the requester.
 6. **Settle** (after the round's deadline). `settle(aggId)`, or any later request, reports every slot's outcome to the keeper in one call. Promoted arbiters may still reveal until the deadline, also after finalization; such late reveals are scored but do not change the result.
@@ -55,9 +55,9 @@ The constructor sets these values, and [`deploy/03_config.js`](https://github.co
 | Setting | Default | Read it with | Set it with |
 |---------|---------|--------------|-------------|
 | Largest K a request may ask for | 50 | `maxJury()` | `setLimits` |
-| Longest round timeout a request may ask for (a timeout above 1 day is refused even if this allows it) | 3,600 s | `maxTimeout()` | `setLimits` |
-| T+, the commit window after the draw; every timeout must exceed it and be at least 900 s, and a round keeps the T+ of its request | 155 s | `tPlus()` | `setLimits` |
-| Bonus multiplier B (bonus = B × the juror's fee) | 3 | `bonusMultiplier()` | `setParams` |
+| Longest round timeout a request may ask for (a timeout above 1 day is refused even if this allows it) | 7,200 s | `maxTimeout()` | `setLimits` |
+| T+, the shortest commit window after the draw; every timeout must exceed it and be at least 900 s. A round's own T+ is this or its timeout / `T_PLUS_DIVISOR()` (6), whichever is longer (900 s → 155, 1,800 → 300, 3,600 → 600, 7,200 → 1,200), fixed at its request | 155 s | `tPlus()` | `setLimits` |
+| Bonus factor, in tenths (bonus = the juror's paid fee × factor / 10 × K / P, so a round's P bonuses total factor / 10 × its K base fees) | 10 (= 1.0) | `bonusFactor()` | `setParams` |
 | Highest per-arbiter fee a request can offer (the fee ceiling) | 0.0004 ETH | `maxOracleFee()` | `setParams` |
 | Spread floor for the quality classes, on the 0..1,000,000 score scale | 30,000 | `spreadFloor()` | `setParams` |
 | Gas stipend per arbiter request | 250,000 | `dispatchGas()` | `setParams` |
@@ -159,10 +159,10 @@ The request reverts with `BadJury()` (from `AggregatorLib.checkJury`) unless all
 - N ≤ 40 (the N-th reveal pays for clustering; at 20 outcomes, 40 reveals cost about 8M gas, measured at optimizer runs 200);
 - P ≥ 2, unless N = 1 (a cluster holds at least the closest pair);
 - K ≤ `maxJury()` (50) and K ≤ the keeper's `shortlistSize()` (60);
-- `tPlus()` < timeout ≤ `maxTimeout()` (155 s < timeout ≤ 3,600 s);
+- `tPlus()` < timeout ≤ `maxTimeout()` (155 s < timeout ≤ 7,200 s);
 - timeout ≤ 1 day (86,400 s, `AggregatorLib.MAX_TIMEOUT`), whatever `maxTimeout()` says: the keeper's unbonding period (at least 2 days) assumes a round settles within a day of its draw.
 
-The round keeps the T+ its timeout was checked against: a later `setLimits` that changes T+ does not change this round's commit window.
+The round's T+ is fixed at the request, as the `tPlus()` its timeout was checked against or a sixth of its timeout, whichever is longer: a later `setLimits` that changes T+ does not change this round's commit window.
 
 The timeout is not the last moment a result can come. A commit phase that closes in the timeout's last seconds gets 30 s to be promoted, and promoted arbiters always get `revealWindow()` (120 s) to reveal, so a round can run to **draw + timeout + 150 s** (a 900 s round: 1,050 s). A round promoted more than 120 s before its timeout ends by draw + timeout. `getRoundInfo(aggId).deadline` is the round's own deadline, with any extension in it: wait on that, not on the timeout.
 
@@ -214,7 +214,7 @@ function cancelUnsealed(bytes32 aggId) external
     - `SeedExpired()` if the seed was never sealed and blockhash(B+1) is no longer readable;
     - `OutOfGas()` if the caller sent too little gas for the keeper call.
 - It reads block hashes with `BLOCKHASH` for 256 blocks and then from the EIP-2935 history contract for up to 8,191 blocks.
-- On success the phase becomes 3 (commit). The deadline is set to `now + timeout` and the commit window to `now +` the T+ in force at the request (`windowEnd`), which a later `setLimits` does not change. The keeper sends a health call to every juror and to 3 other shortlisted arbiters.
+- On success the phase becomes 3 (commit). The deadline is set to `now + timeout` and the commit window to `now +` the round's T+, fixed at the request (`windowEnd`), which a later `setLimits` does not change. The keeper sends a health call to every juror and to 3 other shortlisted arbiters.
 - **Repeats.** When the keeper's shortlist ends up with m < K arbiters, the jury fills with repeats: slot k holds pick k mod m. This happens:
     - when fewer than K arbiters are eligible;
     - when `shortlistSize()` was lowered below K after the request (selection reads the current value);
@@ -307,7 +307,7 @@ function getRoundInfo(bytes32 aggId)
         uint256 bonuses,      // bonuses credited at finalization
         uint256 rewards,      // draw and promote rewards, beacon payments, committers' shares
         uint256 deadline,     // 0 until the draw; settle is due after it
-        uint256 windowEnd,    // 0 until the draw, then the draw time + the request's T+
+        uint256 windowEnd,    // 0 until the draw, then the draw time + the round's T+ (max(tPlus, timeout / 6) at the request)
         uint256 commits,      // commits received
         uint256 requestTime   // drawJury's 1-day limit and cancelUnsealed run from it
     )
@@ -368,10 +368,10 @@ The owner has no function that takes ETH out of the contract. The only code that
 // one day (AggregatorLib.MAX_TIMEOUT), so no request can use more
 function setLimits(uint8 maxJury_, uint40 maxTimeout_, uint40 tPlus_) external onlyOwner
 
-// Bonus multiplier (at most 20), rounds settled per request (any value; 0 turns settlement by
+// Bonus factor in tenths (at most 200), rounds settled per request (any value; 0 turns settlement by
 // requests off), the dispatch stipend (100,000 to 2,000,000 gas), the spread floor (at most 1e12, the reveal cap)
 // and the fee ceiling (wei). Else InvalidConfig()
-function setParams(uint8 bonusMult, uint8 settlePerReq, uint32 dispatchGas_,
+function setParams(uint8 bonusFactor_, uint8 settlePerReq, uint32 dispatchGas_,
                    uint256 spreadFloor_, uint256 maxOracleFee_) external onlyOwner
 
 // Draw reward (fees), the requester's draw priority (s), promote reward (fees) and the reveal
@@ -389,7 +389,7 @@ function pause() external onlyOwner
 function unpause() external onlyOwner
 ```
 
-The bonus multiplier, the draw and promote rewards and the beacon quorum are fixed in each round at its request, since its escrow was sized on them. The spread floor, the dispatch stipend, the draw priority and the reveal window apply to rounds in flight. A round keeps the T+ of its request: `checkJury` checks the timeout against it, the round holds it in `windowEnd` until the draw, and the draw adds the draw time. A T+ changed in between does not reach that round, so it can never push the commit window past the deadline. The `maxTimeout` in force at the request applies, and no timeout may exceed one day whatever it says. The shortlist that bounds K is read at the request, and again by the keeper at the draw. Ownership uses OpenZeppelin `Ownable` (`owner()`, `transferOwnership`, `renounceOwnership`).
+The bonus factor, the draw and promote rewards and the beacon quorum are fixed in each round at its request, since its escrow was sized on them. The spread floor, the dispatch stipend, the draw priority and the reveal window apply to rounds in flight. A round keeps the T+ of its request (`tPlus` then, or a sixth of its timeout if that is longer): `checkJury` checks the timeout against `tPlus`, the round holds its T+ in `windowEnd` until the draw, and the draw adds the draw time. A T+ changed in between does not reach that round, so it can never push the commit window past the deadline. The `maxTimeout` in force at the request applies, and no timeout may exceed one day whatever it says. The shortlist that bounds K is read at the request, and again by the keeper at the draw. Ownership uses OpenZeppelin `Ownable` (`owner()`, `transferOwnership`, `renounceOwnership`).
 
 The reveal window is read when a round is promoted, so a new value reaches every round promoted after the change. `MAX_REVEAL_WINDOW` (2 h) bounds how far one mistaken value can stretch a round and hold up the settle queue behind it (external review 2026-11-26 finding 11). The keeper's 2-day minimum unbonding covers a draw up to a day after the request and a timeout of up to a day; the reveal window comes on top of that, so an arbiter that exits right after a draw could complete its exit up to the reveal window (plus the 30 s promote grace) before that round settles. With no stake burns that costs nothing; raise `unbondingPeriod` by the reveal window before enabling burns.
 
@@ -719,12 +719,13 @@ At settlement each slot gets an outcome code for the keeper:
 |----------------|------|------|--------------------------|
 | Final (6) | promoted, revealed (counted or late) | 1 + quality class | timeliness +20; quality +20 close, −50 off, −200 far |
 | Final (6) | promoted, no reveal | 2 | timeliness −200 |
+| Final (6) | sent the job, no commit | 5 | timeliness −20 (`idle`: small, because the commit phase closes early and an honest juror can lose that race) |
 | Reveal (5): fewer than N reveals | promoted, revealed | 1 | timeliness +20 |
 | Reveal (5) | promoted, no reveal | 3 | timeliness −500 |
 | Commit (3), 1 to M − 1 commits | no commit | 4 | timeliness −400 |
 | Commit (3) with no commit at all | any | 0 | none: the failure is the request's (one every honest arbiter refuses) or a shared outage's |
 | Commit (3) with M commits, or closing (4) | any | 0 | none: nobody failed to deliver |
-| any | not promoted | 0 | none |
+| any | committed, not promoted | 0 | none |
 
 The keeper turns the codes into points and consequences: see [ReputationKeeper](reputation-keeper.md#reputation-points). If the keeper call fails, the round is still settled and `SlotSkipped(aggId, type(uint256).max, 4)` is emitted. A caller that sends too little gas gets `OutOfGas()` instead, so it cannot skip the scores on purpose.
 
@@ -749,7 +750,7 @@ The keeper turns the codes into points and consequences: see [ReputationKeeper](
 
 - **Stake**: arbiters stake 100 VDKA (the keeper's `stakeRequirement()`) and can lose it to burns and bans. See [ReputationKeeper](reputation-keeper.md).
 - **Fee floor**: with `minFee`, every attempt costs at least K × `minFee`, or (K + 2) × `minFee` with beacons.
-- **Bonus alignment**: only the P clustered reveals earn the B × fee bonus.
+- **Bonus alignment**: only the P clustered reveals earn the bonus (fee × `bonusFactor` / 10 × K / P each).
 
 ### Operational Security
 
@@ -767,17 +768,17 @@ The keeper turns the codes into points and consequences: see [ReputationKeeper](
 ```
 eff     = min(maxFee, maxOracleFee())          the fee ceiling
 juror   = max(eff, minFee)                     the most a juror or beacon is paid
-prepay  = juror × (K + bonusMultiplier() × P + [beacon quorum, if withBeacons])
+prepay  = juror × (K + K × bonusFactor() / 10 + [beacon quorum, if withBeacons])
         + eff × (drawRewardFees() + promoteRewardFees())
 ```
 
-With the defaults (bonus 3, draw 2, promote 1, quorum 2) that is `juror × (K + 3P [+ 2]) + eff × 3`. At the ceiling of 0.0004 ETH and no floor:
+With the defaults (bonus factor 10, draw 2, promote 1, quorum 2) that is `juror × (2K [+ 2]) + eff × 3`. P is still an argument but is ignored: a round's bonuses total K fees whatever P is. At the ceiling of 0.0004 ETH and no floor:
 
 | Preset | Prepay |
 |--------|--------|
-| Small (K 6, P 3) | 0.0004 × (6 + 9 + 3) = 0.0072 ETH |
-| Large (K 21, P 10) | 0.0004 × (21 + 30 + 3) = 0.0216 ETH |
-| Jumbo with beacons (K 50, P 17) | 0.0004 × (50 + 51 + 2 + 3) = 0.0424 ETH |
+| Small (K 6) | 0.0004 × (6 + 6 + 3) = 0.006 ETH |
+| Large (K 21) | 0.0004 × (21 + 21 + 3) = 0.018 ETH |
+| Jumbo with beacons (K 50) | 0.0004 × (50 + 50 + 2 + 3) = 0.042 ETH |
 
 **What a round spends:**
 
@@ -785,7 +786,7 @@ With the defaults (bonus 3, draw 2, promote 1, quorum 2) that is `juror × (K + 
 2. **Draw reward**, at the draw: `eff × 2` to the drawer, if it earned it (`JuryDrawn`).
 3. **Beacon payments**: `juror` per used beacon value (`BeaconPayment`).
 4. **Promote reward**: `eff × 1` to the caller of `promote`.
-5. **Bonuses**, at finalization: `bonusMultiplier × fee` to each clustered slot's payee (`BonusPayment`).
+5. **Bonuses**, at finalization: `fee × bonusFactor / 10 × K / P`, rounded down, to each clustered slot's payee (`BonusPayment`): 2 fees each for Small, 2.1 for Large, 2.94 for Jumbo. What the division drops stays in the unspent prepay.
 6. **The rest**, at the end:
 
 | How the round ended | Unspent prepay goes to | When |

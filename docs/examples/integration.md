@@ -143,7 +143,7 @@ Every request carries its own jury, `Jury {K, M, N, P, timeout}`:
 | `P` | cluster size; the cluster's mean is the result and its members earn the bonus | 3 |
 | `timeout` | seconds from the draw to the round's deadline; a late close and promotion extend the deadline by up to 150 s (30 s to promote, `revealWindow()` 120 s to reveal), so allow timeout + 150 s for the answer | 300 |
 
-The aggregator checks it on every request and reverts with `BadJury()` unless `K ≥ M ≥ N ≥ P ≥ 1`, `2M > K`, `N ≤ 40`, `P ≥ 2` unless `N = 1`, `K ≤ maxJury()` and `K ≤` the keeper's `shortlistSize()`, and `tPlus() < timeout ≤ maxTimeout()` with the timeout at least 900 s (so 900 s to 3,600 s by default), with the timeout at most one day (86,400 s) whatever `maxTimeout()` says. The bounty program's presets (Small 6/5/4/3/900 s, Medium 8/5/4/3/900 s, Large 21/16/13/10/900 s, Jumbo 50/38/27/17/900 s with beacons) are sized against collusion in [TODO.md item 15](https://github.com/verdikta/verdikta-dispatcher/blob/beacon/reputationBasedAggregator/TODO.md); a larger jury costs more and is harder to steer. See [Security Model](../advanced/security.md#collusion-and-jury-size).
+The aggregator checks it on every request and reverts with `BadJury()` unless `K ≥ M ≥ N ≥ P ≥ 1`, `2M > K`, `N ≤ 40`, `P ≥ 2` unless `N = 1`, `K ≤ maxJury()` and `K ≤` the keeper's `shortlistSize()`, and `tPlus() < timeout ≤ maxTimeout()` with the timeout at least 900 s (so 900 s to 7,200 s by default), with the timeout at most one day (86,400 s) whatever `maxTimeout()` says. The bounty program's presets (Small 6/5/4/3/900 s, Medium 8/5/4/3/900 s, Large 21/16/13/10/900 s, Jumbo 50/38/27/17/900 s with beacons) are sized against collusion in [TODO.md item 15](https://github.com/verdikta/verdikta-dispatcher/blob/beacon/reputationBasedAggregator/TODO.md); a larger jury costs more and is harder to steer. See [Security Model](../advanced/security.md#collusion-and-jury-size).
 
 If fewer than K arbiters are eligible, the draw does not fail: it repeats the eligible ones (slot k holds pick k mod m). A repeated arbiter is paid and scored once per slot and can decide a thin round alone, so check the pool before relying on a round: the keeper's `eligibleCount(class, maxFee)` counts the arbiters eligible now.
 
@@ -154,10 +154,10 @@ Every request is funded with `maxTotalFee(maxFee, minFee, withBeacons, K, P)`, t
 ```
 eff        = min(maxFee, maxOracleFee())          the fee ceiling
 juror      = max(eff, minFee)                     the most a juror (or a beacon) can be paid
-prepayment = juror × (K + B × P [+ beacon quorum]) + eff × (drawRewardFees + promoteRewardFees)
+prepayment = juror × (K + K × F [+ beacon quorum]) + eff × (drawRewardFees + promoteRewardFees)
 ```
 
-With the default settings (bonus multiplier B = 3, draw reward 2, promote reward 1) and the client's Small jury at a ceiling of 0.00015 ETH, that is `0.00015 × (6 + 9) + 0.00015 × 3` = 0.0027 ETH, which is what `quote()` returns. [Fee Mechanisms](../advanced/fees.md) works through the arithmetic and what comes back.
+With the default settings (bonus factor F = `bonusFactor()` / 10 = 1.0, draw reward 2, promote reward 1) and the client's Small jury at a ceiling of 0.00015 ETH, that is `0.00015 × (6 + 6) + 0.00015 × 3` = 0.00225 ETH (P is still an argument of `maxTotalFee` but is ignored), which is what `quote()` returns. [Fee Mechanisms](../advanced/fees.md) works through the arithmetic and what comes back.
 
 The aggregator takes from the caller's existing credit (`ethOwed(caller)`) only what the ETH sent does not cover, and returns any excess to credit. If the two together are too little, the request reverts with `InsufficientPayment()`.
 
@@ -222,7 +222,7 @@ With `withBeacons`, the first `drawJury` starts the beacon stage and the jury is
 
 ### Step 5: Move the Round On
 
-After the draw the jurors commit. The commit phase closes by itself at the M+-th commit (M+ = M + ⌈(K − M)/2⌉, 6 for Small), or with any commit that brings the count to at least M once T+ (`tPlus()`, 155 seconds) has passed since the draw. If no commit arrives after T+, someone has to call `closeCommits(aggId)`. From two blocks after the close, someone calls `promote(aggId)`, which draws M of the commits at random and asks them to reveal; its caller earns 1 × the ceiling. Promoted jurors get at least `revealWindow()` (120 seconds) to reveal, and the N-th counted reveal finalizes the round.
+After the draw the jurors commit. The commit phase closes by itself at the M+-th commit (M+ = K − max(1, ⌊(K − M)/2⌋), never below M: 5 for Small, so its fifth commit closes the phase), or with any commit that brings the count to at least M once the round's T+ (`tPlus()`, 155 seconds, or a sixth of its timeout if that is longer) has passed since the draw. If no commit arrives after T+, someone has to call `closeCommits(aggId)`. From two blocks after the close, someone calls `promote(aggId)`, which draws M of the commits at random and asks them to reveal; its caller earns 1 × the ceiling. Promoted jurors get at least `revealWindow()` (120 seconds) to reveal, and the N-th counted reveal finalizes the round.
 
 `getRoundInfo(aggId)` returns everything a driver needs: the phase, `requestBlock`, `sealedHash`, `closeBlock`, the escrow amounts, `deadline` and `windowEnd` (both 0 until the draw), `commits` and `requestTime`. The [round lifecycle table](index.md#the-round-lifecycle) gives the call due in each phase. This Node script drives a `VerdiktaClient` round with the `readStatus` helper from [Integration Examples](index.md#frontend-integration-examples) (saved as `verdikta.js`):
 
@@ -305,7 +305,7 @@ Before the deadline `settle` reverts with `NotDue()`. It marks the round failed 
 
 Refunds and the draw reward are credits in the aggregator's `ethOwed` ledger, in the name of the client contract. Either leave a credit, which pays for the contract's next request before new ETH is asked for, or withdraw it: `withdrawEth()` sends the caller's whole credit to the caller, so the client contract must make the call and must be able to receive and pass on ETH (`reclaim()` above).
 
-At the Small settings above, with every juror posting 0.00002 ETH and the client drawing its own round, a completed round credits the client 0.00195 ETH of refund and 0.0003 ETH of draw reward, so it cost 0.00045 ETH, of which 0.00015 ETH was the promote reward of whoever promoted.
+At the Small settings above, with every juror posting 0.00002 ETH and the client drawing its own round, a completed round credits the client 0.00156 ETH of refund and 0.0003 ETH of draw reward, so it cost 0.00039 ETH, of which 0.00015 ETH was the promote reward of whoever promoted.
 
 ## Deployment
 

@@ -3,7 +3,7 @@
 Every fee, who pays it, when it is credited, and how payment flows through the Verdikta Dispatcher system end to end.
 
 !!! note "Checked against the code (v2)"
-    Rewritten on 2026-11-25 for the v2 contracts on the `beacon` branch, in [`reputationBasedAggregator/contracts`](https://github.com/verdikta/verdikta-dispatcher/tree/beacon/reputationBasedAggregator/contracts). v2 is not deployed yet; its addresses are set at the v2 deployment. The quotes in the worked examples were checked by calling `maxTotalFee` on the v2 contracts, and the Small round's accounting by running one on Hardhat's in-process network. The committer-share figures (Small with 6 and with 5 commits, Jumbo with 44) and the pool example were also run on the in-process network against the contracts at 366e70c, and match to the wei. The ReputationAggregator is paid in ETH. ReputationSingleton and SimpleContract are legacy contracts, still paid in LINK and written for the v1 keeper. Values that the owner can change are given with the function that returns the current value. For the v1 aggregator (`maxTotalFee(fee) = fee × (K + B × P)`, all base fees credited at the request, `finalizeEvaluationTimeout`) see the `aggregator-v0.1.0` tag and the [ETH payment history](eth-payment-migration.md).
+    Rewritten on 2026-11-25 for the v2 contracts on the `beacon` branch, in [`reputationBasedAggregator/contracts`](https://github.com/verdikta/verdikta-dispatcher/tree/beacon/reputationBasedAggregator/contracts). v2 is not deployed yet; its addresses are set at the v2 deployment. The quotes in the worked examples were checked by calling `maxTotalFee` on the v2 contracts, and the Small round's accounting by running one on Hardhat's in-process network. The committer-share figures (Small with 6 and with 5 commits, Jumbo with 44) and the pool example were also run on the in-process network against the contracts at 366e70c, and match to the wei. Revised on 2026-12-24 for the bonus factor (a clustered reveal's bonus is its paid fee × `bonusFactor` / 10 × K / P, and the escrow's bonus term is K × `bonusFactor` / 10 fees), the new M+ and the 7,200 s `maxTimeout`: the figures below were recomputed from the contract's formulas and have not been run again. The ReputationAggregator is paid in ETH. ReputationSingleton and SimpleContract are legacy contracts, still paid in LINK and written for the v1 keeper. Values that the owner can change are given with the function that returns the current value. For the v1 aggregator (`maxTotalFee(fee) = fee × (K + B × P)`, all base fees credited at the request, `finalizeEvaluationTimeout`) see the `aggregator-v0.1.0` tag and the [ETH payment history](eth-payment-migration.md).
 
 ## Token Overview
 
@@ -37,12 +37,15 @@ The requester prepays a worst-case budget, `maxTotalFee(maxFee, minFee, withBeac
 From [`ReputationAggregator.sol`](https://github.com/verdikta/verdikta-dispatcher/blob/beacon/reputationBasedAggregator/contracts/ReputationAggregator.sol):
 
 ```solidity
-function maxTotalFee(uint256 maxFee, uint256 minFee, bool withBeacons, uint8 K, uint8 P) public view returns (uint256) {
+function maxTotalFee(uint256 maxFee, uint256 minFee, bool withBeacons, uint8 K, uint8 /* P */) public view returns (uint256) {
+    return _totalFee(maxFee, minFee, withBeacons ? beacons.quorum() : 0, K);
+}
+
+function _totalFee(uint256 maxFee, uint256 minFee, uint256 quorum, uint8 K) internal view returns (uint256) {
     uint256 eff = maxFee < maxOracleFee ? maxFee : maxOracleFee;
     uint256 juror = minFee > eff ? minFee : eff;
-    uint256 n = uint256(K) + uint256(bonusMultiplier) * P;
-    if (withBeacons) n += beacons.quorum();
-    return juror * n + eff * (uint256(drawRewardFees) + promoteRewardFees);
+    return juror * (uint256(K) + quorum) + juror * bonusFactor * K / BONUS_UNIT   // BONUS_UNIT = 10
+        + eff * (uint256(drawRewardFees) + promoteRewardFees);
 }
 ```
 
@@ -51,17 +54,17 @@ That is
 ```
 eff         = min(maxFee, maxOracleFee())        0.0004 ETH by default
 juror       = max(eff, minFee)
-maxTotalFee = juror × (K + B × P [+ quorum]) + eff × (drawRewardFees + promoteRewardFees)
+maxTotalFee = juror × (K + K × F [+ quorum]) + eff × (drawRewardFees + promoteRewardFees)
 ```
 
-with the defaults B = `bonusMultiplier()` = 3, `drawRewardFees()` = 2, `promoteRewardFees()` = 1 and a quorum of 2. Each round stores the multiplier, the two reward counts and the quorum at request time, so an owner change later cannot break its escrow.
+with the defaults F = `bonusFactor()` / 10 = 1.0 (`bonusFactor()` is in tenths, 10 by default, at most 200), `drawRewardFees()` = 2, `promoteRewardFees()` = 1 and a quorum of 2. P is still an argument, so callers written for the earlier `K + 3 × P` formula need no change, but it is ignored: a round's P bonuses total K × F fees whatever P is. Each round stores the factor, the two reward counts and the quorum at request time, so an owner change later cannot break its escrow.
 
 #### What a Round Pays
 
 | Component | Amount | When credited | To |
 |-----------|--------|---------------|----|
 | **Base fee** | `max(posted fee as of block B, minFee)` per jury slot (`BasePayment`) | At the draw, for every slot whose request was dispatched | The owner (`owner()`) of the slot's operator contract, read at the draw |
-| **Bonus** | that slot's paid fee × B, per member of the cluster (`BonusPayment`) | At finalization (the N-th counted reveal) | The same owner as the slot's base fee |
+| **Bonus** | that slot's paid fee × F × K / P, rounded down, per member of the cluster (`BonusPayment`): 2 fees each for Small (6/3), 2.67 for Medium (8/3), 2.1 for Large (21/10), 2.94 for Jumbo (50/17). What the division drops is refunded | At finalization (the N-th counted reveal) | The same owner as the slot's base fee |
 | **Draw reward** | `eff × drawRewardFees` (2 × eff) (`JuryDrawn`) | At the draw | The caller of the drawing `drawJury`: the requester within `requesterDrawPriority()` (30 s) of the request, anyone after that. A third party drawing earlier gets nothing, and the amount stays in the refund |
 | **Promote reward** | `eff × promoteRewardFees` (1 × eff) | At `promote` | Its caller, whoever it is |
 | **Beacon payment** | `max(eff, minFee)` per used beacon value (`BeaconPayment`) | At the second `drawJury`, also when the quorum was missed | The operator owner of each beacon whose value was used |
@@ -71,7 +74,7 @@ with the defaults B = `bonusMultiplier()` = 3, `drawRewardFees()` = 2, `promoteR
 
 A juror keeps its base fee whether or not it answers: a fee conditional on committing would reward fake commits, and silence is handled by the [reputation rules](reputation.md). A slot whose request could not be dispatched (its operator's `owner()` unreadable, or the dispatch reverted; `SlotSkipped`) is not credited, and its fee stays in the refund. In a thin pool one arbiter can hold several slots; it is paid per slot.
 
-Beacons are paid the round's **ceiling** (or the floor, if higher), not their posted fee. The bonus is paid to exactly P reveals (the cluster), on each one's paid fee, so it is at most `B × P × juror`. `getRoundInfo(aggId)` returns `received`, `baseFees`, `bonuses` and `rewards` (draw and promote rewards, beacon payments and committer shares together); `getSlot(aggId, i).fee` is the fee a slot was paid.
+Beacons are paid the round's **ceiling** (or the floor, if higher), not their posted fee. The bonus is paid to exactly P reveals (the cluster), on each one's paid fee, so the P bonuses are at most `F × K × juror` in total: with the default F = 1.0, as much as the round's K base fees. `getRoundInfo(aggId)` returns `received`, `baseFees`, `bonuses` and `rewards` (draw and promote rewards, beacon payments and committer shares together); `getSlot(aggId, i).fee` is the fee a slot was paid.
 
 #### Worked Example: Small
 
@@ -80,19 +83,18 @@ A Small jury (K 6, M 5, N 4, P 3, timeout 900 s), a ceiling of 0.00015 ETH, no f
 ```
 eff         = min(0.00015, 0.0004) = 0.00015 ETH
 juror       = max(0.00015, 0)      = 0.00015 ETH
-maxTotalFee = 0.00015 × (6 + 3 × 3) + 0.00015 × (2 + 1) = 0.00015 × 18 = 0.0027 ETH
+maxTotalFee = 0.00015 × (6 + 6 × 1.0) + 0.00015 × (2 + 1) = 0.00015 × 15 = 0.00225 ETH
 ```
 
 | Outcome | Credited to others | Refund to the requester |
 |---------|--------------------|-------------------------|
-| Round completes | base 6 × 0.00002 = 0.00012; bonus 3 × 3 × 0.00002 = 0.00018; draw reward 0.0003; promote reward 0.00015 | 0.0027 − 0.00075 = **0.00195 ETH** |
-| Round dies in the commit phase with fewer than 5 commits (settled) | base 0.00012; draw reward 0.0003 | 0.0027 − 0.00042 = 0.00228 ETH |
-| All 6 commit, the phase closes, but nobody sends `promote` (settled) | base 0.00012; draw reward 0.0003; 0.00228 shared by the 6 committed slots, 0.00038 each (`CommitPayment`) | **0** |
-| 5 commit, nobody closes the phase or promotes (settled) | base 0.00012; draw reward 0.0003; 0.00228 shared by the 5 committed slots, 0.000456 each | **0** |
+| Round completes | base 6 × 0.00002 = 0.00012; bonus 3 × (0.00002 × 6 / 3) = 3 × 0.00004 = 0.00012; draw reward 0.0003; promote reward 0.00015 | 0.00225 − 0.00069 = **0.00156 ETH** |
+| Round dies in the commit phase with fewer than 5 commits (settled) | base 0.00012; draw reward 0.0003 | 0.00225 − 0.00042 = 0.00183 ETH |
+| 5 commit, which closes the phase (M+ = 5 for 6/5; the sixth seat's commit is then ignored), but nobody sends `promote` (settled) | base 0.00012; draw reward 0.0003; 0.00183 shared by the 5 committed slots, 0.000366 each (`CommitPayment`) | **0** |
 
-In the last two rows 0.00228 ETH divides evenly, so nothing is left for the arbiter pool. The rows assume a third party earned the draw reward; had the requester drawn within 30 s, that 0.0003 would be its credit and the shares would be 0.00038 ETH smaller in total, since the unspent prepay is what is left after the draw reward.
+In the last row 0.00183 ETH divides evenly, so nothing is left for the arbiter pool. A Small round cannot hold 5 commits in an open commit phase, since the fifth commit closes it; the "never closed" case needs a jury whose M+ is above M (Medium: M 5, M+ 7). The rows assume the draw reward was paid, to a third party or to the requester: the unspent prepay is what is left after it either way.
 
-If the requester draws its own round within 30 seconds, the draw reward (0.0003 ETH) is credited to it as well: a completed round then costs it 0.00045 ETH, or 0.0003 ETH if it also sends `promote`. The bounty program's Small class sets no floor, so its cost per round follows the arbiters' posted fees. Network gas comes on top.
+If the requester draws its own round within 30 seconds, the draw reward (0.0003 ETH) is credited to it as well: a completed round then costs it 0.00039 ETH, or 0.00024 ETH if it also sends `promote`. The bounty program's Small class sets no floor, so its cost per round follows the arbiters' posted fees. Network gas comes on top.
 
 #### Worked Example: Jumbo
 
@@ -101,7 +103,7 @@ A Jumbo jury (K 50, M 38, N 27, P 17, timeout 900 s) with beacons, the default c
 ```
 eff         = min(0.0004, 0.0004)  = 0.0004 ETH
 juror       = max(0.0004, 0.00011) = 0.0004 ETH
-maxTotalFee = 0.0004 × (50 + 3 × 17 + 2) + 0.0004 × (2 + 1) = 0.0004 × 106 = 0.0424 ETH
+maxTotalFee = 0.0004 × (50 + 50 × 1.0 + 2) + 0.0004 × (2 + 1) = 0.0004 × 105 = 0.042 ETH
 ```
 
 Each juror is paid the floor, 0.00011 ETH, since its posted fee is lower. If the round completes:
@@ -109,19 +111,19 @@ Each juror is paid the floor, 0.00011 ETH, since its posted fee is lower. If the
 | Component | Amount |
 |-----------|--------|
 | Base fees | 50 × 0.00011 = 0.0055 ETH |
-| Bonuses | 17 × 3 × 0.00011 = 0.00561 ETH |
+| Bonuses | 17 × ⌊0.00011 × 50 / 17⌋ = 17 × 323,529,411,764,705 wei = 0.0055 ETH less 15 wei (the division's remainder, refunded) |
 | Beacon payments | 2 × max(0.0004, 0.00011) = 0.0008 ETH |
 | Draw reward | 2 × 0.0004 = 0.0008 ETH |
 | Promote reward | 0.0004 ETH |
-| **Refund** | 0.0424 − 0.01311 = **0.02929 ETH** |
+| **Refund** | 0.042 − 0.013 = **0.029 ETH** (plus the 15 wei) |
 
-The requester's priority for the draw runs from the second beacon value (`readyAt`), not from the request. If it draws and promotes itself, the round costs it 0.01191 ETH. Every attempt costs at least K × floor plus the beacons, here 0.0055 + 0.0008 ETH, whatever the arbiters post: that is what the floor is for.
+The requester's priority for the draw runs from the second beacon value (`readyAt`), not from the request. If it draws and promotes itself, the round costs it 0.0118 ETH. Every attempt costs at least K × floor plus the beacons, here 0.0055 + 0.0008 ETH, whatever the arbiters post: that is what the floor is for.
 
-If instead the phase closes at the M+-th commit (44) and nobody promotes, the round spends the base fees, the beacons and the draw reward (0.0071 ETH), and the 44 committed slots share the other 0.0353 ETH at settlement: 802,272,727,272,727 wei each, with the indivisible 12 wei credited to the arbiter pool (`RequesterRefunded(aggId, address(0), 12)`). The requester gets nothing back.
+If instead the phase closes at the M+-th commit (44) and nobody promotes, the round spends the base fees, the beacons and the draw reward (0.0071 ETH), and the 44 committed slots share the other 0.0349 ETH at settlement: 793,181,818,181,818 wei each, with the indivisible 8 wei credited to the arbiter pool (`RequesterRefunded(aggId, address(0), 8)`). The requester gets nothing back.
 
 #### Worked Example: the Pool
 
-Suppose a cancelled Small round has put its whole 0.0027 ETH in the arbiter pool and nothing else is in it. The next `drawJury` that draws a jury, in any round, pays 0.0027 / 8 = 0.0003375 ETH to one registered arbiter (`PoolPayment`), leaving 0.0023625 ETH, if that draw's base fees are at least that much (the payout is capped at them: a draw of one cheap arbiter pays at most its fee); the draw after that pays an eighth of what is left, and so on. If the keeper's two picks both land on paused, banned, exiting or understaked arbiters, that draw pays nobody and the pool stays as it was.
+Suppose a cancelled Small round has put its whole 0.00225 ETH in the arbiter pool and nothing else is in it. The next `drawJury` that draws a jury, in any round, pays 0.00225 / 8 = 0.00028125 ETH to one registered arbiter (`PoolPayment`), leaving 0.00196875 ETH, if that draw's base fees are at least that much (the payout is capped at them: a draw of one cheap arbiter pays at most its fee); the draw after that pays an eighth of what is left, and so on. If the keeper's two picks both land on paused, banned, exiting or understaked arbiters, that draw pays nobody and the pool stays as it was.
 
 #### The Fee Floor
 
@@ -159,7 +161,7 @@ Requester Wallet
           (at the draw:)                                 ├── 2 × eff ──→ ethOwed[drawer]
           (at the second draw, with beacons:)            ├── max(eff, floor) ──→ ethOwed[beacon owner] × used values
           (at promote:)                                  ├── 1 × eff ──→ ethOwed[promote caller]
-          (at finalization, for each of the P clustered:)├── paid fee × B ──→ ethOwed[operator owner]
+          (at finalization, for each of the P clustered:)├── paid fee × F × K / P ──→ ethOwed[operator owner]
           (when the round ends:)                         └── the rest ──→ ethOwed[requester], or the committed slots'
                                                                           owners (never promoted), or ethOwed[address(0)]
 
@@ -299,17 +301,17 @@ Burned VDKA is burned with the token's `burn`, or sent to `0x…dEaD` if the tok
 
 ### ReputationAggregator Settings
 
-The constructor sets the defaults; `deploy/03_config.js` sets the request bounds with `setLimits(50, 3600, 155)` and the shared parameters with `setParams(3, 2, 250000, 30000, 0.0004 ETH)`.
+The constructor sets the defaults; `deploy/03_config.js` sets the request bounds with `setLimits(50, 7200, 155)` and the shared parameters with `setParams(10, 2, 250000, 30000, 0.0004 ETH)`.
 
 | Parameter | Default | Setter | Description |
 |-----------|---------|--------|-------------|
 | `maxOracleFee` | 0.0004 ETH (`4e14` wei) | `setParams(..., maxOracleFee)` | Global fee ceiling. A request's `maxFee` above it is lowered to it, in the quote and in selection |
-| `bonusMultiplier` | 3 | `setParams(bonusMult, ...)` | B, at most 20. Stored per round at request |
+| `bonusFactor` | 10 (= 1.0) | `setParams(bonusFactor, ...)` | In tenths, at most 200 (F = 20). A clustered reveal's bonus is its paid fee × `bonusFactor` / 10 × K / P. Stored per round at request |
 | `settlePerRequest` | 2 | `setParams(..., settlePerReq, ...)` | A request settles due rounds until this × its own K slots are spent (the last may overshoot); 0 turns it off |
 | `drawRewardFees` | 2 | `setRewards(drawFees, priority, promoteFees, revealWindow)` | Draw reward, in multiples of eff. Stored per round |
 | `requesterDrawPriority` | 30 s | `setRewards(...)` | Seconds in which only the requester earns the draw reward |
 | `promoteRewardFees` | 1 | `setRewards(...)` | Promote reward, in multiples of eff. Stored per round |
-| `maxJury`, `maxTimeout`, `tPlus` | 50, 3,600 s, 155 s | `setLimits(maxJury, maxTimeout, tPlus)` | Bounds on the request's jury; no timeout may exceed 1 day, whatever `maxTimeout` says |
+| `maxJury`, `maxTimeout`, `tPlus` | 50, 7,200 s, 155 s | `setLimits(maxJury, maxTimeout, tPlus)` | Bounds on the request's jury; no timeout may exceed 1 day, whatever `maxTimeout` says. A round's own T+ is `tPlus` or its timeout / 6 (`T_PLUS_DIVISOR`), whichever is longer |
 
 There is no treasury setting: `setContracts(keeper, beacons)` takes only the keeper and the beacon contract, and the forfeits go to the committers or the arbiter pool. The pool's share per draw (1/8) and the keeper call's gas cap (80,000) are constants in `AggregatorLib`.
 
@@ -367,7 +369,7 @@ The v2 ReputationAggregator has no `withdrawLink`: it holds no LINK. It has no E
 ### For Arbiter Operators
 
 1. **Set competitive fees**: a lower fee raises the selection weight (see [fee weighting](oracle-selection.md#weight)), but only down to the round's floor: below it every arbiter costs the requester the same.
-2. **Earnings per round**, in ETH: `max(fee, floor)` for every slot the arbiter is drawn for, `B × max(fee, floor)` more if its reveal is in the cluster, and `max(ceiling, floor)` for a used beacon value. If it committed in a round that had M commits but was never promoted, an equal share of that round's unspent prepay. And while it is registered and not paused, banned, exiting or understaked, any jury draw may pick it for an eighth of the arbiter pool (`PoolPayment`), whether or not it is on that jury.
+2. **Earnings per round**, in ETH: `max(fee, floor)` for every slot the arbiter is drawn for, `F × K / P × max(fee, floor)` more if its reveal is in the cluster (2 fees more in a Small jury), and `max(ceiling, floor)` for a used beacon value. If it committed in a round that had M commits but was never promoted, an equal share of that round's unspent prepay. And while it is registered and not paused, banned, exiting or understaked, any jury draw may pick it for an eighth of the arbiter pool (`PoolPayment`), whether or not it is on that jury.
 3. **Collect them**: they are credited to the address that the operator contract's `owner()` returned at the draw (or at the beacon payment). That address calls `withdrawEth()` on the aggregator; `ethOwed(address)` shows the balance.
 
 ### Cost Comparison

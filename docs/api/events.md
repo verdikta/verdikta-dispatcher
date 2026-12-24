@@ -157,7 +157,7 @@ event RevealReceived(bytes32 indexed aggRequestId, uint256 pollIndex, bool late,
 event BonusPayment(bytes32 indexed aggRequestId, uint256 pollIndex, address indexed payee, uint256 amount);
 ```
 
-**When it fires:** At finalization (the N-th counted reveal), once per clustered slot (P of them) with a non-zero bonus. `amount` is `bonusMultiplier × the slot's fee`.
+**When it fires:** At finalization (the N-th counted reveal), once per clustered slot (P of them) with a non-zero bonus. `amount` is the slot's paid fee × the round's `bonusFactor` / 10 × K / P, rounded down.
 
 ### RequesterRefunded
 

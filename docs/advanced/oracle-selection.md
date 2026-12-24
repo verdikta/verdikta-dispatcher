@@ -126,13 +126,13 @@ Repeats happen when fewer than K arbiters are eligible, and also in a deep pool 
 | Step | Who | Rule |
 |------|-----|------|
 | **K drawn** | the keeper, at `drawJury` | as above; each of the K slots gets a commit request and is paid its base fee |
-| **M promoted** | `promote`, from block C+2 | the commit phase closes at the **M+**-th commit, M+ = M + ⌈(K − M)/2⌉, or with any commit that brings the count to at least M once **T+** (`tPlus()`, 155 s, the mean plus two SDs of honest commit latency) has passed since the draw; `closeCommits` closes it after T+ if no commit comes. Then M of **all** commits received are drawn uniformly (`ScoringLib.pickPromoted`, a partial Fisher-Yates) |
+| **M promoted** | `promote`, from block C+2 | the commit phase closes at the **M+**-th commit, M+ = K − max(1, ⌊(K − M)/2⌋) and never below M, or with any commit that brings the count to at least M once the round's **T+** (`tPlus()`, 155 s, the mean plus two SDs of honest commit latency, or a sixth of the round's timeout if that is longer) has passed since the draw; `closeCommits` closes it after T+ if no commit comes. Then M of **all** commits received are drawn uniformly (`ScoringLib.pickPromoted`, a partial Fisher-Yates) |
 | **N counted** | reveal order | the first N valid reveals among the promoted are counted; the N-th finalizes the round. Later promoted reveals, until the deadline, are scored but don't change the result |
 | **P clustered** | `ScoringLib.aggregate` | the P counted reveals that agree most closely; their mean is the result, and they earn the bonus |
 
-Waiting for M+ commits and promoting at random from them is the main protection small rounds have against a cartel that commits first to win promotion. A Small round (6/5/4/3) closes at the 6th commit; a Jumbo round (50/38/27/17) at the 44th.
+Waiting for M+ commits and promoting at random from them is the main protection small rounds have against a cartel that commits first to win promotion. A Small round (6/5/4/3) closes at the 5th commit (all five committers are then promoted, and the sixth seat's later commit is ignored); Medium (8/5) at the 7th, Large (21/16) at the 19th, and a Jumbo round (50/38/27/17) at the 44th.
 
-The aggregator accepts a jury with `K ≥ M ≥ N ≥ P ≥ 1`, `N ≤ 40`, `P ≥ 2` unless `N = 1`, `K ≤ maxJury()` (50) and `K ≤ shortlistSize()` (60), and `tPlus() < timeout ≤ maxTimeout()` with the timeout at least 900 s (so 900 s to 3,600 s), and the timeout at most one day whatever `maxTimeout()` says; anything else reverts `BadJury()`. `getJury(aggId)` returns a round's jury.
+The aggregator accepts a jury with `K ≥ M ≥ N ≥ P ≥ 1`, `N ≤ 40`, `P ≥ 2` unless `N = 1`, `K ≤ maxJury()` (50) and `K ≤ shortlistSize()` (60), and `tPlus() < timeout ≤ maxTimeout()` with the timeout at least 900 s (so 900 s to 7,200 s), and the timeout at most one day whatever `maxTimeout()` says; anything else reverts `BadJury()`. `getJury(aggId)` returns a round's jury.
 
 ### The Cluster
 
@@ -166,7 +166,7 @@ Ties go by `keccak256(blockhash(B+1), slot)`, not by reveal order, so the fastes
 | `maxScan` | 400 | `setSelection(...)` | Entries visited per walk, at least the shortlist |
 | `liveRandom` | 3 | `setSelection(...)` | Extra health calls per draw |
 | `callDeadline` | 60 s | `ReputationKeeper.setTiming(lock, decay, deadline, unbonding)` | Time to answer a health call before freezing |
-| `maxJury`, `maxTimeout`, `tPlus` | 50, 3,600 s, 155 s | `ReputationAggregator.setLimits(...)` | Bounds on the request's jury; no timeout may exceed 1 day, whatever `maxTimeout` says |
+| `maxJury`, `maxTimeout`, `tPlus` | 50, 7,200 s, 155 s | `ReputationAggregator.setLimits(...)` | Bounds on the request's jury; no timeout may exceed 1 day, whatever `maxTimeout` says. A round's own T+ is `tPlus` or its timeout / 6, whichever is longer |
 | `revealWindow` | 120 s | `ReputationAggregator.setRewards(...)` | Least reveal time after `promote` |
 | `polled`, `quorum`, `timeout` | 4, 2, 120 s | `JuryBeacons.setParams(polled, quorum, timeout)` | Beacon stage |
 

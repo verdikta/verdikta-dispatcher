@@ -20,7 +20,7 @@ const value = required > credit ? required - credit : 0n;
 ```
 
 #### `BadJury()`
-- **Cause**: The jury breaks a rule: `K ≥ M ≥ N ≥ P ≥ 1`, `N ≤ 40`, `P ≥ 2` unless `N = 1`, `K ≤ maxJury()` (50), `K ≤` the keeper's `shortlistSize()` (60), `tPlus() < timeout ≤ maxTimeout()` with the timeout at least 900 s (T+ 155 s, `maxTimeout()` 3,600 s), and timeout ≤ 1 day (86,400 s) whatever `maxTimeout()` says
+- **Cause**: The jury breaks a rule: `K ≥ M ≥ N ≥ P ≥ 1`, `N ≤ 40`, `P ≥ 2` unless `N = 1`, `K ≤ maxJury()` (50), `K ≤` the keeper's `shortlistSize()` (60), `tPlus() < timeout ≤ maxTimeout()` with the timeout at least 900 s (T+ 155 s, `maxTimeout()` 7,200 s), and timeout ≤ 1 day (86,400 s) whatever `maxTimeout()` says
 - **Solution**: Fix the jury. The error is declared in `AggregatorLib`; add `error BadJury()` to your ABI to see its name
 
 #### `BadInput()`
@@ -50,7 +50,7 @@ const value = required > credit ? required - credit : 0n;
 - **Solution**: None for this round. `cancelUnsealed(aggId)` closes it, and the whole prepayment goes to the arbiter pool (a refund would be a free re-roll). Draw promptly next time; `sealSeed(aggId)` stores the hash without drawing
 
 #### The commit phase stays open
-- **Cause**: It closes by itself at the M+-th commit (M + ⌈(K − M)/2⌉), or with a commit after T+ (155 s from the draw) that brings the count to at least M. If no commit comes after T+, it stays open
+- **Cause**: It closes by itself at the M+-th commit (K − max(1, ⌊(K − M)/2⌋), never below M), or with a commit after the round's T+ (155 s from the draw, or a sixth of its timeout if that is longer; `windowEnd`) that brings the count to at least M. If no commit comes after T+, it stays open
 - **Solution**: After T+, with at least M commits (`getRoundInfo` returns `commits` and `windowEnd`), call `closeCommits(aggId)`. Then, from two blocks later, `promote(aggId)`
 
 #### `WrongPhase()`

@@ -13,8 +13,8 @@ All v2 contracts use OpenZeppelin's `Ownable`. The owner is trusted not to break
 
 **ReputationAggregator:**
 
-- `setLimits(maxJury, maxTimeout, tPlus)`: bounds on a request's jury. No timeout may exceed one day, whatever `maxTimeout` says (`AggregatorLib.MAX_TIMEOUT`), and a round keeps the T+ of its request.
-- `setParams(bonusMult, settlePerReq, dispatchGas, spreadFloor, maxOracleFee)`: bonus multiplier (at most 20), settlement budget, dispatch stipend (100k to 2M), spread floor, fee ceiling.
+- `setLimits(maxJury, maxTimeout, tPlus)`: bounds on a request's jury. No timeout may exceed one day, whatever `maxTimeout` says (`AggregatorLib.MAX_TIMEOUT`), and a round keeps the T+ of its request (`tPlus` then, or a sixth of its timeout if that is longer).
+- `setParams(bonusFactor, settlePerReq, dispatchGas, spreadFloor, maxOracleFee)`: bonus factor in tenths (at most 200, i.e. 20 × the base fees), settlement budget, dispatch stipend (100k to 2M), spread floor, fee ceiling.
 - `setRewards(drawFees, priority, promoteFees, revealWindow)`: draw and promote rewards, the requester's draw priority, the reveal window. Applies to new requests only.
 - `setContracts(keeper, beacons)`: rounds in flight call the new contracts, so swap the keeper only when no round awaits settlement and the beacon contract only when no round is in its beacon stage. It does not check that the beacon contract uses the same keeper.
 - `pause()` / `unpause()`: stops new requests only.
@@ -128,7 +128,7 @@ The −400 for not committing applies only to a dispatched slot, when the round 
 - **Prepayment.** The requester sends the worst case, `maxTotalFee(maxFee, minFee, withBeacons, K, P)`. Credit covers only what `msg.value` does not and any excess returns to credit, so the escrow is exactly the quote and a forfeit to the committers or the pool never takes more than the round's prepay. A quote that does not fit in 88 bits reverts `BadInput()`.
 - **Ledger, not transfers.** Fees, bonuses, rewards, beacon payments, committer shares, pool payouts and refunds are entries in `ethOwed`; the arbiter pool is `ethOwed(address(0))`, which no withdrawal can reach. No round step sends ETH, so a payee cannot block a round.
 - **One way out.** ETH leaves only in `_withdrawTo(payee)`, through `withdrawEth()` and `withdrawEthFor(payee)`: balance zeroed before the send, `nonReentrant`, always to the credited address. A payee that cannot receive ETH (`EthTransferFailed()`) only blocks its own withdrawal.
-- **Fixed rates per round.** The bonus multiplier, the reward counts and the beacon quorum are stored at request, and each juror's paid fee at the draw, so `received ≥ baseFees + bonuses + rewards` always holds (the tests check solvency on every path).
+- **Fixed rates per round.** The bonus factor, the reward counts and the beacon quorum are stored at request, and each juror's paid fee at the draw, so `received ≥ baseFees + bonuses + rewards` always holds (the tests check solvency on every path).
 - **Payee fixed at the draw.** Each slot's payee is the operator's `owner()` read at the draw with a 30k-gas stipend, copying one word. A malformed or gas-burning `owner()` skips that slot (`SlotSkipped`, reason 1) instead of reverting the draw.
 - **Pause** stops new requests only. Draws, commits, reveals, settlement and withdrawals keep working.
 

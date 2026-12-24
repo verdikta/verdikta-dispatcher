@@ -26,10 +26,10 @@ The examples share a few values.
 | Base cost (`estimatedBaseCost`) | `8e9` wei | Must be below the fee ceiling in effect, or the request reverts with `BadInput()` |
 | Arbiter class (`requestedClass`) | 128 | Must be a class that registered arbiters list. v1's arbiters on Base listed 128; v2 arbiters register their classes again |
 | Beacons (`withBeacons`) | false | The bounty program sets it for Jumbo only. See [Oracle Selection](../advanced/oracle-selection.md#beacons) |
-| ETH to send | `maxTotalFee(maxFee, minFee, withBeacons, K, P)` | For Small at the ceiling above: `15e13 × (6 + 3 × 3) + 15e13 × (2 + 1)` = 0.0027 ETH. A worst-case budget: the rest comes back as credit |
+| ETH to send | `maxTotalFee(maxFee, minFee, withBeacons, K, P)` | For Small at the ceiling above: `15e13 × (6 + 6) + 15e13 × (2 + 1)` = 0.00225 ETH (P is ignored). A worst-case budget: the rest comes back as credit |
 | Aggregator | set at the v2 deployment | [Deployment Guide](../deployment/index.md) |
 
-A jury the aggregator accepts satisfies `K ≥ M ≥ N ≥ P ≥ 1`, `2M > K`, `N ≤ 40`, `P ≥ 2` unless `N = 1`, `K ≤ maxJury()` (50 by default) and `K ≤` the keeper's `shortlistSize()` (60), and `tPlus() < timeout ≤ maxTimeout()` with the timeout at least 900 s (T+ is 155 s and `maxTimeout()` 3,600 s by default), with the timeout never above one day (86,400 s) whatever `maxTimeout()` says. Anything else reverts with `BadJury()`.
+A jury the aggregator accepts satisfies `K ≥ M ≥ N ≥ P ≥ 1`, `2M > K`, `N ≤ 40`, `P ≥ 2` unless `N = 1`, `K ≤ maxJury()` (50 by default) and `K ≤` the keeper's `shortlistSize()` (60), and `tPlus() < timeout ≤ maxTimeout()` with the timeout at least 900 s (T+ is 155 s and `maxTimeout()` 7,200 s by default), with the timeout never above one day (86,400 s) whatever `maxTimeout()` says. Anything else reverts with `BadJury()`.
 
 Three more points apply to every example:
 
@@ -45,7 +45,7 @@ Three more points apply to every example:
 |-------|---------|-----------|------|
 | 1 draw | escrowed, awaiting the draw | `drawJury(aggId)` | from block `requestBlock + 2`, and within a day of the request |
 | 2 beacons | beacon stage (requests with `withBeacons` only) | `drawJury(aggId)` again | once `JuryBeacons.result(aggregator, aggId)` is ready (state 2) or expired (state 3) |
-| 3 commit | jurors commit | `closeCommits(aggId)` | only if the phase is still open after `windowEnd` (the request's T+ after the draw; 0 until the draw) with at least M commits; the M+-th commit closes it by itself |
+| 3 commit | jurors commit | `closeCommits(aggId)` | only if the phase is still open after `windowEnd` (the round's T+ after the draw, which is `tPlus()` or a sixth of its timeout, whichever is longer; 0 until the draw) with at least M commits; the M+-th commit closes it by itself (M+ = K − max(1, ⌊(K − M)/2⌋), never below M: the 5th commit for Small) |
 | 4 closing | commit phase closed | `promote(aggId)` | from block `closeBlock + 2` |
 | 5 reveal | promoted jurors reveal | none | the N-th counted reveal finalizes the round |
 | 6 final | result readable | `settle(aggId)` (optional) | after `deadline` |
@@ -317,7 +317,7 @@ contract QualityArbitration {
         return IReputationAggregator.Jury({K: 21, M: 16, N: 13, P: 10, timeout: 900});   // Large
     }
 
-    // 4e14 x (21 + 3 x 10) + 4e14 x (2 + 1) = 0.0216 ETH with the default settings
+    // 4e14 x (21 + 21) + 4e14 x (2 + 1) = 0.018 ETH with the default settings (P is ignored)
     function quote() external view returns (uint256) {
         return aggregator.maxTotalFee(MAX_FEE, MIN_FEE, false, 21, 10);
     }
@@ -784,9 +784,9 @@ describe("ReputationAggregator v2 integration (ETH)", function () {
         driver = new RoundDriver(core, arbs, user, { jury: SMALL });
     });
 
-    it("quotes K + B x P fees plus the draw and promote rewards", async function () {
+    it("quotes K base fees, K fees of bonuses and the draw and promote rewards", async function () {
         const q = await core.agg.maxTotalFee(H.MAX_FEE, 0, false, SMALL.K, SMALL.P);
-        expect(q).to.equal(H.MAX_FEE * (6n + 3n * 3n) + H.MAX_FEE * (2n + 1n));
+        expect(q).to.equal(H.MAX_FEE * (6n + 6n) + H.MAX_FEE * (2n + 1n));
     });
 
     it("reverts a jury the aggregator does not accept", async function () {
@@ -807,7 +807,7 @@ describe("ReputationAggregator v2 integration (ETH)", function () {
         const promoteReward = H.MAX_FEE;                             // went to the promote caller
         expect(info.rewards).to.equal(drawReward + promoteReward);
         expect(info.baseFees).to.equal(6n * H.FEE);
-        expect(info.bonuses).to.equal(3n * 3n * H.FEE);
+        expect(info.bonuses).to.equal(3n * 2n * H.FEE);              // P = 3 bonuses of fee x K / P = 2 fees
         const refund = info.received - info.baseFees - info.bonuses - info.rewards;
         expect(await core.agg.ethOwed(user.address)).to.equal(refund + drawReward);
     });

@@ -9,7 +9,7 @@ How to interact with the Verdikta Dispatcher contracts from a browser-based fron
 
 - **ethers.js** v6+
 - A browser wallet (MetaMask)
-- ETH on the target network, for the evaluation prepayment and for gas. For a Small jury at the fee ceiling used on this page the prepayment is 0.0027 ETH, most of which is credited back (see [Sizing the ETH Prepayment](#1-sizing-the-eth-prepayment))
+- ETH on the target network, for the evaluation prepayment and for gas. For a Small jury at the fee ceiling used on this page the prepayment is 0.00225 ETH, most of which is credited back (see [Sizing the ETH Prepayment](#1-sizing-the-eth-prepayment))
 - The address of the v2 ReputationAggregator on that network
 
 ## Network Configuration
@@ -228,7 +228,7 @@ const SMALL = { K: 6, M: 5, N: 4, P: 3, timeout: 900 };   // the bounty program'
 async function prepaymentForRequest(signer, aggregatorAddress, { maxFee, minFee = 0n, withBeacons = false, jury = SMALL }) {
   const aggregator = new ethers.Contract(aggregatorAddress, AGGREGATOR_ABI, signer);
 
-  // max(ceiling, floor) x (K + 3 x P [+ 2 beacons]) + ceiling x (2 + 1) with the default settings
+  // max(ceiling, floor) x (K + K [+ 2 beacons]) + ceiling x (2 + 1) with the default settings (P is ignored)
   const required = await aggregator.maxTotalFee(maxFee, minFee, withBeacons, jury.K, jury.P);
   const credit = await aggregator.ethOwed(await signer.getAddress());
   const value = required > credit ? required - credit : 0n;
@@ -237,7 +237,7 @@ async function prepaymentForRequest(signer, aggregatorAddress, { maxFee, minFee 
 }
 ```
 
-`maxTotalFee()` is a worst-case budget, not the price. With a Small jury and a ceiling of 0.00015 ETH it returns 0.0027 ETH. If every juror posts 0.00002 ETH, a completed round credits the base fees (6 × 0.00002) and the bonuses (3 clustered × 3 × 0.00002), pays the draw and promote rewards (0.0003 and 0.00015 ETH), and refunds 0.00195 ETH. If the user draws, the draw reward comes back too, so the round cost 0.00045 ETH; if the user also promotes, as the loop below does when nobody is faster, 0.0003 ETH. Show the user both numbers. See [Fee Mechanisms](../advanced/fees.md).
+`maxTotalFee()` is a worst-case budget, not the price. With a Small jury and a ceiling of 0.00015 ETH it returns 0.00225 ETH. If every juror posts 0.00002 ETH, a completed round credits the base fees (6 × 0.00002) and the bonuses (3 clustered × 6/3 × 0.00002), pays the draw and promote rewards (0.0003 and 0.00015 ETH), and refunds 0.00156 ETH. If the user draws, the draw reward comes back too, so the round cost 0.00039 ETH; if the user also promotes, as the loop below does when nobody is faster, 0.00024 ETH. Show the user both numbers. See [Fee Mechanisms](../advanced/fees.md).
 
 ### 2. Submitting an Evaluation Request
 
@@ -454,7 +454,7 @@ async function driveUntilDone(signer, aggregatorAddress, requestId, options = {}
 }
 ```
 
-How long a round takes: the draw from two blocks after the request, then the commit phase (closed at the M+-th commit, or after `tPlus()`, 155 seconds), the promotion two blocks later, and at least `revealWindow()` (120 seconds) for the reveals. A round has no result once its `deadline` has passed. That is the jury's timeout after the draw, extended for a late close (30 s to promote) and a late promotion (120 s to reveal): at most draw + timeout + 150 s, so 1,050 s for a 900 s round. Show and wait on `getRoundInfo(aggId).deadline`, not the timeout. v2 has not run on a public network yet, so there are no latency measurements for it.
+How long a round takes: the draw from two blocks after the request, then the commit phase (closed at the M+-th commit, or after the round's T+: `tPlus()`, 155 seconds, or a sixth of its timeout if that is longer), the promotion two blocks later, and at least `revealWindow()` (120 seconds) for the reveals. A round has no result once its `deadline` has passed. That is the jury's timeout after the draw, extended for a late close (30 s to promote) and a late promotion (120 s to reveal): at most draw + timeout + 150 s, so 1,050 s for a 900 s round. Show and wait on `getRoundInfo(aggId).deadline`, not the timeout. v2 has not run on a public network yet, so there are no latency measurements for it.
 
 ### Event-Based Notification
 

@@ -134,8 +134,8 @@ The LINK address is chosen by network (Base, Base Sepolia); local networks get a
 #### Step 3: Configure (`deploy/03_config.js`, tag `config`)
 
 1. Checks that the keeper's `shortlistSize()` (60) is at least the largest jury.
-2. `aggregator.setLimits(50, 3600, 155)`: juries up to K = 50, timeouts up to 3,600 s, T+ 155 s (the measured mean plus two SDs of honest commit latency). Every request's timeout must exceed T+ and be at least 900 s (fixed in the contract), so a requester cannot ask for a round that honest arbiters can barely commit in.
-3. `aggregator.setParams(3, 2, 250000, 30000, 0.0004 ETH)`: bonus multiplier 3, settle due rounds up to 2 × the request's K slots per request, a 250k-gas dispatch stipend, a spread floor of 30,000 (3 points), and a fee ceiling of 0.0004 ETH (`4e14` wei).
+2. `aggregator.setLimits(50, 7200, 155)`: juries up to K = 50, timeouts up to 7,200 s, T+ 155 s (the measured mean plus two SDs of honest commit latency; a round's own T+ is this or a sixth of its timeout, whichever is longer). Every request's timeout must exceed T+ and be at least 900 s (fixed in the contract), so a requester cannot ask for a round that honest arbiters can barely commit in.
+3. `aggregator.setParams(10, 2, 250000, 30000, 0.0004 ETH)`: bonus factor 10 (in tenths, 1.0: a round's bonuses total its K base fees), settle due rounds up to 2 × the request's K slots per request, a 250k-gas dispatch stipend, a spread floor of 30,000 (3 points), and a fee ceiling of 0.0004 ETH (`4e14` wei).
 
 The class presets (Small 6/5/4/3/900 s, Medium 8/5/4/3/900 s, Large 21/16/13/10/900 s, Jumbo 50/38/27/17/900 s with beacons) are not set on-chain: they live with the consumers (the bounty program's `shared/classPresets.js`). `JuryBeacons` keeps its defaults (4 polled, the first 2 used, 120 s), and the keeper its own (stake 100 VDKA, unbonding 2 days, call deadline 60 s, shortlist 60, `maxScan` 400; see [Reputation System](../advanced/reputation.md#configurable-parameters)). The draw and promote rewards (2 and 1 fees, 30 s requester priority, 120 s reveal window) are the aggregator's constructor defaults, changed with `setRewards`.
 
@@ -256,11 +256,12 @@ with `libraries.js` exporting `{ AggregatorLib: "<address>", ScoringLib: "<addre
 2. **Limits and fees:**
    ```javascript
    await aggregator.maxJury();       // 50
-   await aggregator.maxTimeout();    // 3600
+   await aggregator.maxTimeout();    // 7200
    await aggregator.tPlus();         // 155
    await aggregator.maxOracleFee();  // 400000000000000 (0.0004 ETH)
    await keeper.shortlistSize();     // 60, at least maxJury
-   // Small at the ceiling: 4e14 x (6 + 3 x 3) + 4e14 x (2 + 1) = 7.2e15
+   await aggregator.bonusFactor();   // 10 (tenths: 1.0)
+   // Small at the ceiling: 4e14 x (6 + 6) + 4e14 x (2 + 1) = 6e15 (P, the last argument, is ignored)
    await aggregator.maxTotalFee(4n * 10n ** 14n, 0, false, 6, 3);
    ```
 
@@ -272,7 +273,7 @@ with `libraries.js` exporting `{ AggregatorLib: "<address>", ScoringLib: "<addre
    ```
    An arbiter that does not answer its first health call within 60 s is frozen and not eligible.
 
-4. **A round end to end.** Send a request with a Small jury, call `drawJury` from two blocks later, `promote` once the commit phase has closed (and `closeCommits` if it is still open after 155 s with at least 5 commits), and read `getEvaluation`. The JavaScript in [Integration Examples](../examples/index.md#frontend-integration-examples) drives each step. The repository's `single-query.sh` sends the request and each of these steps as it falls due (`CLASS`, `JURY` and `BEACONS` choose the round), and `refund.sh` settles a round past its deadline and withdraws your credit. The v2 testnet milestone (TODO item 16) is a Small round and a Jumbo round with beacons completing end to end, including a failed round and a settlement.
+4. **A round end to end.** Send a request with a Small jury, call `drawJury` from two blocks later, `promote` once the commit phase has closed (a Small round's fifth commit closes it, so `closeCommits` is not needed; a jury whose M+ is above M may need it after its T+ with at least M commits), and read `getEvaluation`. The JavaScript in [Integration Examples](../examples/index.md#frontend-integration-examples) drives each step. The repository's `single-query.sh` sends the request and each of these steps as it falls due (`CLASS`, `JURY` and `BEACONS` choose the round), and `refund.sh` settles a round past its deadline and withdraws your credit. The v2 testnet milestone (TODO item 16) is a Small round and a Jumbo round with beacons completing end to end, including a failed round and a settlement.
 
 ## Compiler Configuration
 

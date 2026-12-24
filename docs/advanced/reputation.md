@@ -37,7 +37,7 @@ Only the round's jurors are scored, once per jury slot. At settlement the aggreg
 | Promoted, no reveal, round still finished | **−200** (`major`) | |
 | Promoted, no reveal, **round failed** | **−500** (`fail`) | |
 | No commit (the slot was dispatched), and the **round failed for lack of commits** though at least half of the K seats committed | **−400** (`nocommit`) | |
-| No commit (the slot was dispatched), and the **round finished** with a result | **−50** (`idle`) | |
+| No commit (the slot was dispatched), and the **round finished** with a result | **−20** (`idle`) | |
 | Anything else: committing, speed, committing and not being promoted | 0 | 0 |
 
 The **spread** is `max(1.4826 × MAD, spreadFloor)`, where MAD is the median of each counted reveal's distance from the coordinate-wise median (for a vector, its largest coordinate deviation), and `spreadFloor` is 30,000 on the 0 to 1,000,000 scale (3 points). The median and spread are stored at finalization, so a late reveal is classed on arrival against the same median.
@@ -47,7 +47,7 @@ In a failed round a delivered reveal gets +20 timeliness and no quality points, 
 Why these rules (TODO item 14 gives the simulations):
 
 - **Commits never earn points.** A commit can't be checked unless it is promoted and revealed, so credit for committing would reward fake commits. A fake commit doesn't help either: if promoted it must be revealed, or it costs −200 or −500. Commits do earn ETH in one case: a round that had M commits but was never promoted shares its unspent prepay among the slots that committed (see [Fee Mechanisms](fees.md#refunds-and-the-arbiter-pool)). That pays the work done; it gives a committer no reason to block, since anyone may call `closeCommits` and `promote` and the `promote` caller is paid.
-- **The −400 for not committing applies only when the round failed for lack of commits**, the attack where a cartel blocks by never committing. A round that had M commits but died because nobody called `closeCommits` charges nobody, and so does a round in which fewer than half of M committed: that failure is the request's (one every honest arbiter refuses or cannot fetch; a lone commit proves nothing, since a commit is never opened in that round) or a shared outage's, not the jurors'. A slot whose dispatch failed is never charged.
+- **The −400 for not committing applies only when the round failed for lack of commits**, the attack where a cartel blocks by never committing. A round that had M commits but died because nobody called `closeCommits` charges nobody, and so does a round in which fewer than half of the K seats committed: that failure is the request's (one every honest arbiter refuses or cannot fetch; a lone commit proves nothing, since a commit is never opened in that round) or a shared outage's, not the jurors'. A slot whose dispatch failed is never charged.
 - **Rare bad luck can't block a good arbiter.** An arbiter in good standing survives any single event; two failed rounds in quick succession block it.
 - **No round-size terms.** An honest arbiter nets on average about +18 timeliness and +10 quality per round it serves in, whatever the jury.
 
@@ -113,7 +113,7 @@ All are owner-only on the keeper.
 
 | Parameter | Default | Setter | Description |
 |-----------|---------|--------|-------------|
-| `points` | gain 20, minor 50, major 200, fail 500, nocommit 400, start 500, cap 1000, idle 50 | `setPoints(Points)` | Table 1 and the range (`start ≤ cap`, both non-zero) |
+| `points` | gain 20, minor 50, major 200, fail 500, nocommit 400, start 500, cap 1000, idle 20 | `setPoints(Points)` | Table 1 and the range (`start ≤ cap`, both non-zero) |
 | `lockDuration` | 24 h | `setTiming(lock, decay, callDeadline, unbonding)` | Base block length, doubled per offense |
 | `decayPeriod` | 90 days | `setTiming(...)` | Clean time that forgives one offense |
 | `callDeadline` | 60 s | `setTiming(...)` | Time to answer a health call |
