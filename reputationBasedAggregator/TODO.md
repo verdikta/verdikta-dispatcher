@@ -618,6 +618,66 @@ Changes to make at the next redeployment of the v2 contracts. Nothing here is im
       `setContracts` can strand rounds in flight. Content is kept only by whoever pins it: when
       half a jury declines blaming the work, a bounty submission fails for good.
 
+16. **The arbiter's job deadline follows the round's timeout (found 2026-12-24).** Item 1 raised
+    `maxTimeout` to 7,200 s and item 4 lengthened T+ with it, but an arbiter gains no evaluation time
+    from a longer round: its limits are fixed for 900 s rounds. The external adapter stops work 780 s
+    after it receives a job (`CODE_REVIEW_DEADLINE_MS`, `external-adapter/src/codeReview/time.js`)
+    and keeps 60 s for the commit; `SERVER_TIMEOUT` is 840,000 ms; the Chainlink job's
+    `maxTaskDuration` and bridge `timeout` are 840 s (`apply-job-timeouts.sh`, set on live jobs with
+    `PUT /v2/jobs/:id`); and the node's `[JobPipeline] MaxRunDuration` is 15 minutes. A 7,200 s round
+    today only waits longer. To do: the adapter takes its deadline from the round (its timeout, or
+    the time left to the round's deadline, less the commit reserve) and passes the remaining time
+    down as it does now; the job, bridge and node limits rise to cover the longest round the node
+    accepts; an operator setting caps how long one job may run, and a node declines a round it
+    cannot serve. All arbiter-side (`verdikta-arbiter`), with its installer and upgrade path.
+    - **In the source since 2026-12-24, not deployed.** Here: every request carries a third CBOR
+      parameter, `deadline` (the round's, unix seconds, a 4-byte unsigned integer after `aggId`, so
+      no template offset moves; `AggregatorLib.requestTemplate`, checked byte for byte against
+      Chainlink's own encoding in `test/effsec/template.test.js`). `promote` now extends the
+      deadline before it sends the reveal requests, which carry it. A Jumbo draw costs about
+      45,000 gas more (0.5%); the aggregator is 23,056 B (1,520 left). In the arbiter repository:
+      the job passes the request's parameters to the adapter whole, as `data.request`, beside the
+      `cid` and `aggId` it names (a job cannot name a parameter an older aggregator does not send,
+      and nothing a requester adds may land where the adapter looks for anything else); the
+      adapter's deadline is the time to the round's less the 60 s commit reserve, at most 780 s
+      for a commit answered in place and at most `CODE_REVIEW_MAX_DEADLINE_MS` for one answered
+      asynchronously (default 7,140 s, the longest round less the reserve, so an arbiter serves a
+      long round with nothing set: owner, 2026-12-24; an operator may lower it); an evaluation is
+      given up at the round's deadline at the latest, a commit that arrives within 60 s of the
+      round's deadline is not evaluated, and archive fetches keep their 780 s and 900 s limits in
+      any round, so a long round cannot be used to hold an arbiter's slots by fetching.
+    - **What was measured and so did not change.** On the Chainlink 2.23.0 binary a suspended run
+      is cut by none of `maxTaskDuration`, the bridge `timeout` and `MaxRunDuration` (a run
+      resumed 45 s later under limits of 8 s, 8 s and 15 s lands on chain;
+      `installer/tests/job-timeouts.integration.sh`, deadline section). The job's 840 s and the
+      node's 15 m therefore stay: they bound the bridge call, not the evaluation.
+    - **Open.** (a) A long code review holds one of the adapter's ten evaluation slots for as
+      long as it runs: watch slot use once long rounds exist. (b) What more time is for:
+      today it is room for the runner's slot wait and jury retries, because the
+      runner is told at most 900 s, the AI node at most 840 s, the jury is capped at 480 s, and
+      the build and run limits (90 s, 360 s) are the code class's, the same on every arbiter. A
+      larger evaluation needs a new code class in `@verdikta/common` with its own limits and a
+      round timeout sized to it. (c) A text-mode commit keeps its own limits (`AI_TIMEOUT` 300 s).
+      (d) An adapter from before this change refuses a request that carries `data.request`, so a
+      node must take the new adapter before its jobs are replaced (the upgrade does both, in that
+      order; check it on a testnet node before the contracts are deployed).
+
+17. **At the next deployment: retire what serves both contract generations (2026-12-24).** The
+    consumers were brought in line with items 1 to 4 while the testnet contracts still run the
+    earlier rules, so some figures and fallbacks wait for the deployment:
+    - **Preset figures.** `costPerRoundUsd` in `example-bounty-program/shared/classPresets.js` and
+      its copy `stake-attestation/shared/src/classPresets.js` (held equal by a parity test, so both
+      change in one commit) still shows 0.83 / 4.60 / 13.19 / 26.39; with the K-fee bonus it is about
+      0.69 / 4.35 / 10.94 / 26.14. Run the size-class model again for `maxBountyUsd` at the same
+      time, and regenerate the skill's `_class-presets.cjs`.
+    - **Fallbacks.** Drop the `bonusMultiplier()` fallback and the old M+ branch where code reads
+      a live aggregator (bounty server `verdiktaService.js`, `aggregatorAbi.js`, `jobRoutes.js`'s
+      fee estimate, which reserves the larger of K fees and 3 x P fees when no contract answers;
+      example arbiters `verdiktaService.js` `_legacyRules()` and `roundModel.js`'s `legacy` flag;
+      `scripts/arbiter-stats.js` and `monitor-contracts.js` here).
+    - **Documents.** Remove the sentences that say the deployed testnet contracts still use the
+      earlier values (user guide, `AGENTS.md`, stake attestation README, example frontend docs).
+
 **Considered and dropped (2026-12-15): raising the fixed bound on a round's timeout to two days.**
 `AggregatorLib.MAX_TIMEOUT` stays one day. The keeper's minimum unbonding period (2 days) is sized
 to it: a draw may come up to a day after its request and a round then runs at most a day, so an

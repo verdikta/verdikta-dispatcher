@@ -551,7 +551,7 @@ contract ReputationAggregator is Ownable, ReentrancyGuardTransient, Pausable {
         r.deadline = uint40(block.timestamp) + r.timeout;
         // one request template for all K slots: the CBOR parameters are the same, only the operator, the
         // job id and the nonce are patched per slot
-        bytes memory tpl = AggregatorLib.requestTemplate(bytes(r.payload), aggId, this.fulfill.selector);
+        bytes memory tpl = AggregatorLib.requestTemplate(bytes(r.payload), aggId, this.fulfill.selector, r.deadline);
         uint96 base;
         uint256 floor_ = r.minFee;
         for (uint256 i = 0; i < sel.length; i++) base += _pollSlot(r, aggId, id, i, sel[i], tpl, eff, floor_);
@@ -769,10 +769,11 @@ contract ReputationAggregator is Ownable, ReentrancyGuardTransient, Pausable {
         if (block.number < uint256(r.closeBlock) + 2) revert TooEarly();
         bytes32 h = _blockHash(uint256(r.closeBlock) + 1);
         if (h == bytes32(0)) revert SeedExpired();
-        _promote(r, id, keccak256(abi.encodePacked(aggId, "promote", h)));
-        // promoted arbiters always get revealWindow to answer, however late promote() was called
+        // promoted arbiters always get revealWindow to answer, however late promote() was called (set
+        // before the reveal requests go out: they carry the deadline)
         uint40 rd = uint40(block.timestamp) + revealWindow;
         if (rd > r.deadline) r.deadline = rd;
+        _promote(r, id, keccak256(abi.encodePacked(aggId, "promote", h)));
         uint256 reward = uint256(r.effMaxFee) * r.promoteFees;   // anyone may call: nobody can withhold it
         ethOwed[msg.sender] += reward;
         r.rewardCredited += uint88(reward);
@@ -786,7 +787,7 @@ contract ReputationAggregator is Ownable, ReentrancyGuardTransient, Pausable {
         uint256[] memory chosen = ScoringLib.pickPromoted(committed, m, seedIn);
         r.phase = PH_REVEAL;
         bytes32 aggId = bytes32(id);
-        bytes memory tpl = AggregatorLib.requestTemplate("", aggId, this.fulfill.selector);
+        bytes memory tpl = AggregatorLib.requestTemplate("", aggId, this.fulfill.selector, r.deadline);
         for (uint256 j = 0; j < m; j++) {
             uint256 s = chosen[j];
             Slot storage sl = r.slots[s];

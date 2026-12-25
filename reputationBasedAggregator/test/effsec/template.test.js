@@ -65,7 +65,10 @@ describe("effsec: request template vs ChainlinkClient", function () {
       expect((ref & ((1n << 96n) - 1n)) >> 8n).to.equal(id);
       const nonce = ((id << 8n) | slot) << 1n | (reveal ? 1n : 0n);
       expect(r.requestId).to.equal(ethers.solidityPackedKeccak256(["address", "uint256"], [agg.target, nonce]));
-      const want = await chk.expected(await payloadFor(slot), aggId.toLowerCase(), r.operator, r.specId, nonce, sel);
+      // the deadline in the request is the round's as the request went out (the draw sets it; promote may extend it first)
+      const deadline = (await agg.getRoundInfo(aggId, { blockTag: rcpt.blockNumber })).deadline;
+      expect(deadline).to.be.greaterThan(0n);
+      const want = await chk.expected(await payloadFor(slot), aggId.toLowerCase(), deadline, r.operator, r.specId, nonce, sel);
       expect(cs[k]).to.equal(want);
       expect(r.dataVersion).to.equal(2n);
       expect(r.callbackAddr).to.equal(agg.target);

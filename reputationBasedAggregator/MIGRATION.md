@@ -12,7 +12,8 @@ comparing the two ABIs and the code that calls them.
   The commit and the reveal's salt change (items 4 and 5, under "Arbiter node" below).
 - **Requests are sent without `ChainlinkClient`,** as LINK `transferAndCall` calls built from one template
   per round. Operators receive the same `operatorRequest` bytes `ChainlinkClient` would send (data
-  version 2, same CBOR keys). Off-chain readers lose the aggregator's `ChainlinkRequested` and
+  version 2, the CBOR keys `cid` and `aggId`, and since the 2026-12-24 source a third, `deadline`: the
+  round's deadline in unix seconds, which the arbiter's adapter sizes its work to). Off-chain readers lose the aggregator's `ChainlinkRequested` and
   `ChainlinkFulfilled` events: use the operator's `OracleRequest`/`OracleResponse`, or compute the id as
   `keccak256(abi.encodePacked(aggregator, ((roundId << 8 | slot) << 1) | isReveal))`.
 - **Deploy the keeper and the aggregators together.** `selectArbiters` now returns each juror's job id

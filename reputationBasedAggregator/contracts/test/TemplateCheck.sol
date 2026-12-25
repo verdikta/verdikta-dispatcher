@@ -2,6 +2,8 @@
 pragma solidity ^0.8.23;
 
 import {Chainlink} from "@chainlink/contracts/src/v0.8/operatorforwarder/Chainlink.sol";
+import {CBORChainlink} from "@chainlink/contracts/src/v0.8/vendor/CBORChainlink.sol";
+import {BufferChainlink} from "@chainlink/contracts/src/v0.8/vendor/BufferChainlink.sol";
 import {OperatorInterface} from "@chainlink/contracts/src/v0.8/operatorforwarder/interfaces/OperatorInterface.sol";
 import {LinkTokenInterface} from "@chainlink/contracts/src/v0.8/shared/interfaces/LinkTokenInterface.sol";
 
@@ -9,8 +11,9 @@ import {LinkTokenInterface} from "@chainlink/contracts/src/v0.8/shared/interface
 ///      with the given nonce (ChainlinkClient takes the nonce from its counter; everything else is identical).
 contract TemplateCheck {
     using Chainlink for Chainlink.Request;
+    using CBORChainlink for BufferChainlink.buffer;
 
-    function expected(string memory payload, string memory aggIdHex, address operator, bytes32 jobId, uint256 nonce, bytes4 cb)
+    function expected(string memory payload, string memory aggIdHex, uint64 deadline, address operator, bytes32 jobId, uint256 nonce, bytes4 cb)
         external
         view
         returns (bytes memory)
@@ -19,6 +22,7 @@ contract TemplateCheck {
         req._initialize(jobId, address(this), cb);
         req._add("cid", payload);
         req._add("aggId", aggIdHex);
+        req._addUint("deadline", deadline);
         bytes memory enc = abi.encodeWithSelector(
             OperatorInterface.operatorRequest.selector, address(0), uint256(0), req.id, req.callbackFunctionId, nonce,
             uint256(2), req.buf.buf
