@@ -435,6 +435,33 @@ Changes to make at the next redeployment of the v2 contracts. Nothing here is im
        changes the scoring rules.
    - Not taken: the owner's key on the server so that the software can pause (that key holds the
      stake, the earnings and the exit).
+7. **Make the listing's guarantee on reveals outside the cluster match the code (owner, 2026-12-21).**
+   - **Where it came from.** Claim 3 on listing 3 of the stake attestation contract (Base Sepolia).
+     The claim was revealed on chain 2026-12-21, judged INVALID, and the INVALID was upheld on
+     appeal 2026-12-22. The wording change stands whatever the verdict (owner).
+   - **What is wrong.** Guarantee 5 of the staked listing's `SCOPE.md` says that no reveal outside
+     the cluster moves the aggregate. `ScoringLib._normalize` resizes every counted reveal to the
+     most common length among all counted reveals before the cluster is chosen, so reveals outside
+     the cluster can set how many values the aggregate has. Run 2026-12-21 on `beacon`: N 5, P 2,
+     two reveals of two values and three of one value give a one-value aggregate.
+   - **To do: reword the guarantee, for the next listing.** Proposed text: "Before the cluster is
+     chosen, every counted reveal is resized to the most common length among all counted reveals
+     (ties go to the longer length; shorter reveals are padded with zeros). After that step, no
+     reveal outside the cluster changes the values of the aggregate. Reveals outside the cluster can
+     therefore affect how many values the aggregate has. A consumer must check that the aggregate
+     has the number of values it asked for." Bring `docs/contracts/reputation-aggregator.md` and
+     `docs/advanced/oracle-selection.md` into line with it.
+   - **Limits.** The new wording did not affect claim 3, which was judged on the text at the listed
+     commit.
+   - **Open, not decided: change the code instead.** Options weighed 2026-12-21, none built: the
+     request states its number of outcomes and other lengths never join the cluster (closes this
+     and the zero-fill case; an interface change); the length taken from the cluster; `checkJury`
+     requires 2P > N (the presets meet it; closes the outsiders' vote only). If one is taken, the
+     guarantee can be the stronger "no reveal outside the cluster changes the aggregate in any way".
+   - Also seen 2026-12-21: a short reveal inside the cluster is zero-filled and averaged in (3 of 4,
+     lengths split two and two, gave `[600007, 133330]` where about 400,000 was right). The bounty
+     escrow and stake attestation refuse an aggregate of the wrong length; this one has the right
+     length.
 8. **A stake hand-over from one keeper to its successor, so that fielding a new keeper needs no second
    stake (owner, 2026-12-22; from reading the code, nothing built or tested).**
    - **Why.** A new keeper starts empty, and open bounties and listings keep the old contracts in
