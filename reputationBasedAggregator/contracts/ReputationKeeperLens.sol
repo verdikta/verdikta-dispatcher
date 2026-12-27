@@ -59,6 +59,17 @@ contract ReputationKeeperLens is KeeperOwnerSlot, KeeperState {
             c.callSentAt, c.callAnsweredAt, m.stake, cks[key].length, m.exitAt);
     }
 
+    /// @notice The arbiter's last three outages, newest first: frozen from `from[i]` until its answer at
+    ///         `to[i]` (0, 0 = none). A round whose deadline lies strictly between the two does not
+    ///         score a seat of this arbiter that did not commit.
+    function getOutages(bytes32 key) external view returns (uint40[3] memory from, uint40[3] memory to) {
+        uint256 w = outages[key];
+        for (uint256 i = 0; i < 3; i++) {
+            from[i] = uint40(w >> (80 * i + 40));
+            to[i] = uint40(w >> (80 * i));
+        }
+    }
+
     function jobIdOf(bytes32 key) external view returns (bytes32) {
         return metas[key].jobId;
     }

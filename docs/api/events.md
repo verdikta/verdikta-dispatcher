@@ -349,7 +349,7 @@ event ScoresUpdated(bytes32 indexed key, uint256 quality, uint256 timeliness);
 event OutcomeSkippedFrozen(bytes32 indexed key);
 ```
 
-**When it fires:** In `applyOutcomes`, for a slot whose arbiter was frozen at the round's end and did not commit in the round. It is not scored.
+**When it fires:** In `applyOutcomes`, for a slot whose arbiter was frozen at the round's end and did not commit in the round. It is not scored. Frozen at the round's end is read from the arbiter's latest health call or from its recorded outages (`getOutages`).
 
 ### ArbiterBlocked
 

@@ -704,6 +704,28 @@ Changes to make at the next redeployment of the v2 contracts. Nothing here is im
       `scripts/arbiter-stats.js` and `monitor-contracts.js` here).
     - **Documents.** Remove the sentences that say the deployed testnet contracts still use the
       earlier values (user guide, `AGENTS.md`, stake attestation README, example frontend docs).
+18. **An outage stays on record after the arbiter recovers (review 2026-12-27).** In the source
+    since 2026-12-27, not deployed: it must go out with the next deployment of the keeper.
+    - **What was wrong.** At settlement the keeper skips a seat that did not commit if its arbiter
+      was frozen at the round's deadline, and it read that from the arbiter's latest health call
+      only. A call sent after the arbiter recovered (every draw sends its jurors one) replaced that
+      call, so an arbiter that was down at the deadline, recovered and was drawn again before the
+      round settled was scored as up and silent: -400 in a round failed for lack of commits, -20 in
+      a finished one. Rounds settle late behind a longer round at the head of the settle queue, and
+      item 1's 7,200 s timeout makes that wait longer.
+    - **What changed.** A health call answered after its deadline records the outage, from the
+      deadline to the answer (`outages`, the last three per arbiter, one word; `getOutages` on the
+      lens). `_outcome` skips when the latest call or the record shows the arbiter frozen at the
+      round's deadline. Keeper 22,009 B; the aggregator is unchanged.
+    - **Tests** (`test/aggregator.flow.test.js`): the case above, its control with no later call,
+      up at the deadline with an earlier outage (charged), two outages before settlement, an answer
+      in time (nothing recorded), a fourth outage pushing out the oldest, and the 400-point case
+      twice over (no offense and no block for the recovered arbiter, both for one that was up and
+      silent in the same two rounds).
+    - **Open.** Four separate outages before one round settles still lose the first. The reviewer's
+      own Foundry test is not in the suite.
+    - **At the deployment.** The arbiter software and the applications need no change. Tools that
+      show an arbiter's state can add `getOutages`.
 
 **Considered and dropped (2026-12-15): raising the fixed bound on a round's timeout to two days.**
 `AggregatorLib.MAX_TIMEOUT` stays one day. The keeper's minimum unbonding period (2 days) is sized

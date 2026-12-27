@@ -540,6 +540,129 @@ describe("ReputationAggregator flow (items 14, 9 and 11)", function () {
       expect(await score(r.slots[4])).to.deep.equal([100, 500]);
     });
 
+    describe("an outage stays on record after the arbiter recovers (a later health call does not erase it)", () => {
+      const answer = (so) => keeper.connect(so.arb.node).answerHealthCall(so.arb.key, so.arb.ch.next());
+      const outages = async (so) => { const [from, to] = await keeper.getOutages(so.arb.key); return from.map((f, i) => [f, to[i]]); };
+      const slotOf = (r, key) => Object.values(r.slots).find((x) => x.arb.key === key);
+
+      it("down at round end, recovered, then sent one more call before settlement: not charged", async () => {
+        const r = await drv.request();
+        await drv.answerAll(r, [5]);
+        await commitAll(r, [0, 1, 2]);
+        await time.increase(901);
+        await drv.answerAll(r);                                               // slot 5 back after the deadline
+        await keeper.sendHealthCalls([r.slots[5].arb.key]);                   // as a later draw would send
+        const [, , , , , , deadline] = await agg.getRoundInfo(r.aggId).then((i) => [0, 0, 0, 0, 0, 0, i.deadline]);
+        const [[from, to]] = await outages(r.slots[5]);
+        expect(from).to.be.lessThan(deadline);
+        expect(to).to.be.greaterThan(deadline);
+        await expect(drv.settle(r)).to.emit(keeper, "OutcomeSkippedFrozen").withArgs(r.slots[5].arb.key);
+        expect(await score(r.slots[5])).to.deep.equal([500, 500]);
+        expect(await score(r.slots[4])).to.deep.equal([100, 500]);            // up and silent: charged as before
+      });
+
+      it("an answer inside the call's deadline records no outage", async () => {
+        const r = await drv.request();
+        await drv.answerAll(r);
+        expect(await outages(r.slots[5])).to.deep.equal([[0n, 0n], [0n, 0n], [0n, 0n]]);
+      });
+
+      it("up at round end with an earlier outage on record: charged", async () => {
+        const a = await drv.request();
+        await drv.answerAll(a, [5]);
+        await commitAll(a, [0, 1, 2, 3, 4]);
+        await drv.promote(a);
+        for (const x of drv.promotedSlots(a)) await drv.reveal(a, x);
+        await time.increase(901);
+        const key = a.slots[5].arb.key;
+        await drv.answerAll(a);                                               // back: the outage is on record
+        await drv.settle(a);
+        expect(await score(a.slots[5])).to.deep.equal([500, 500]);
+        // 12 arbiters, 6 seats: ask until it is drawn again (a round nobody commits in charges nobody)
+        let b, mine;
+        for (let i = 0; i < 20 && !mine; i++) {
+          b = await drv.request();
+          await drv.answerAll(b);                                             // up for this round
+          mine = slotOf(b, key);
+        }
+        expect(mine, "the arbiter is drawn again").to.not.equal(undefined);
+        const others = Object.keys(b.slots).map(Number).filter((i) => b.slots[i] !== mine);
+        await commitAll(b, others);
+        await drv.promote(b);
+        for (const x of drv.promotedSlots(b)) await drv.reveal(b, x);
+        await time.increase(901);
+        await keeper.sendHealthCalls([key]);
+        await drv.settle(b);
+        expect(await score(mine)).to.deep.equal([480, 500]);
+      });
+
+      it("two outages before settlement: the round that ended in the first is still not charged", async () => {
+        const r = await drv.request();
+        const so = r.slots[5];
+        await drv.answerAll(r, [5]);
+        await commitAll(r, [0, 1, 2]);
+        await time.increase(901);
+        await answer(so);                                                     // first outage ends
+        await keeper.sendHealthCalls([so.arb.key]);
+        await time.increase(120);                                             // down again, past the call's deadline
+        await answer(so);                                                     // second outage ends
+        await keeper.sendHealthCalls([so.arb.key]);                           // and one more call, pending
+        const o = await outages(so);
+        expect(o[1][0]).to.be.greaterThan(0n);                                // both on record, newest first
+        expect(o[0][0]).to.be.greaterThan(o[1][1]);
+        expect(o[2]).to.deep.equal([0n, 0n]);
+        await drv.settle(r);
+        expect(await score(so)).to.deep.equal([500, 500]);
+      });
+
+      it("twice down in a round that fails for lack of commits, recovered and called again each time: no -400, no offense, no block", async () => {
+        // the same two rounds seat an arbiter that is up and silent: it is charged twice, and the second
+        // -400 takes it to 0, which is an offense and a 24-hour block
+        let down, silent;
+        const idx = (r, so) => Number(Object.keys(r.slots).find((i) => r.slots[i] === so));
+        for (let n = 0; n < 2; n++) {
+          let r, d, q;
+          for (let i = 0; i < 80 && !(d && q); i++) {                         // 12 arbiters, 6 seats: until both sit
+            r = await drv.request();
+            if (n === 0) { down = r.slots[5].arb.key; silent = r.slots[4].arb.key; }
+            d = slotOf(r, down); q = slotOf(r, silent);
+            if (!(d && q)) await drv.answerAll(r);                            // a round nobody commits in charges nobody
+          }
+          expect(d && q, "both arbiters are drawn together").to.not.equal(undefined);
+          await drv.answerAll(r, [idx(r, d)]);                                // `down` misses its call
+          const others = Object.keys(r.slots).map(Number).filter((i) => r.slots[i] !== d && r.slots[i] !== q);
+          await commitAll(r, others.slice(0, 3));                             // 3 of 6: fails, half of K committed
+          await time.increase(901);
+          await answer(d);                                                    // back after the deadline
+          await keeper.sendHealthCalls([down]);                               // as a later draw would send
+          await drv.settle(r);
+          expect(await agg.isFailed(r.aggId)).to.equal(true);
+          await answer(d);                                                    // up again for the next round
+          expect(await score(d)).to.deep.equal([500, 500]);
+          if (n === 0) expect(await score(q)).to.deep.equal([100, 500]);
+        }
+        const a = await keeper.getArbiter(down);
+        expect([a.offenses, a.blockedUntil]).to.deep.equal([0n, 0n]);
+        const b = await keeper.getArbiter(silent);
+        expect([b.timeliness, b.offenses]).to.deep.equal([500n, 1n]);         // reset to the start value by the block
+        expect(b.blockedUntil).to.be.greaterThan(BigInt(await time.latest()) + 23n * 3600n);
+      });
+
+      it("keeps the last three outages; the oldest drops out", async () => {
+        const r = await drv.request();
+        const so = r.slots[5];
+        await drv.answerAll(r, [5]);
+        const firsts = [];
+        for (let i = 0; i < 4; i++) {
+          await time.increase(120);
+          await answer(so);
+          firsts.push((await outages(so))[0]);
+          await keeper.sendHealthCalls([so.arb.key]);
+        }
+        expect(await outages(so)).to.deep.equal([firsts[3], firsts[2], firsts[1]]);
+      });
+    });
+
     it("failed for lack of commits: live non-committers lose 400, frozen ones are not scored, requester refunded", async () => {
       const r = await drv.request();
       await drv.answerAll(r, [5]);                                           // slot 5's node is down

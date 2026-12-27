@@ -183,6 +183,11 @@ abstract contract KeeperState {
     ///         may evict it from its class lists (owner-set, above MIN_EVICT_AFTER). An exiting arbiter
     ///         is evictable from its exitAt.
     uint40 public evictAfter = 2 days;
+    /// @dev the arbiter's last three outages, newest in the low 80 bits: each is (frozen from, answered
+    ///      at), two uint40. Written when a health call is answered after its deadline, and never by a
+    ///      later call, so a round that ended inside an outage is judged as it was however late it
+    ///      settles (see _frozenWhen, which knows the latest call only)
+    mapping(bytes32 => uint256) internal outages;
 
     // ------------------------------------------------------------------ read helpers
     function _cur(bytes32 key) internal view returns (Ck memory c) {
@@ -220,11 +225,21 @@ abstract contract KeeperState {
         return lo > 0 ? a[lo - 1].len : 0;
     }
 
-    /// @dev frozen at a past time t: a call sent more than D before t and not answered by t. Lossy if a
-    ///      later call has replaced it, but a later call means the arbiter was selectable, so unfrozen.
+    /// @dev frozen at a past time t: a call sent more than D before t and not answered by t. Knows the
+    ///      latest call only: a later call replaces it (the arbiter was selectable when that one was
+    ///      sent, which says nothing about t), so a past outage is read from _outageAt.
     function _frozenWhen(Ck memory c, uint256 t) internal view returns (bool) {
         if (uint256(c.callSentAt) + callDeadline >= t) return false;
         return c.flags & F_CALL_PENDING != 0 || c.callAnsweredAt > t;
+    }
+
+    /// @dev t lies inside one of the recorded outages: frozen from `from` (exclusive, as _frozenWhen),
+    ///      answered at `to` (exclusive: answered by t is not frozen at t)
+    function _outageAt(bytes32 key, uint256 t) internal view returns (bool) {
+        for (uint256 w = outages[key]; w != 0; w >>= 80) {
+            if (uint40(w >> 40) < t && t < uint40(w)) return true;
+        }
+        return false;
     }
 
     function _frozenAt(Ck memory c, uint256 t) internal view returns (bool) {

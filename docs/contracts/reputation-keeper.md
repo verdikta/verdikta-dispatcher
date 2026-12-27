@@ -251,7 +251,7 @@ function applyOutcomes(bytes32[] calldata keys, uint8[] calldata codes, uint256 
 - These codes are skipped:
     - code 0;
     - keys that are not registered, or are banned;
-    - arbiters frozen at `roundEnd` that did not commit, with `OutcomeSkippedFrozen(key)`. Being down is handled by the freeze, never by points, and a commit proves the arbiter was up.
+    - arbiters frozen at `roundEnd` that did not commit, with `OutcomeSkippedFrozen(key)`. Being down is handled by the freeze, never by points, and a commit proves the arbiter was up. Frozen at `roundEnd` means either that the arbiter's latest health call was overdue then, or that `roundEnd` lies inside one of its recorded outages (`getOutages`). The record is what keeps this true for an arbiter that recovered and was sent another call before the round settled.
 - `BadParams()` if the arrays differ in length.
 
 ### Information Queries
@@ -290,6 +290,7 @@ struct ArbiterView {
 
 function getArbiter(bytes32 key) external view returns (ArbiterView memory)
 function keyOf(address oracle, bytes32 jobId) external pure returns (bytes32)
+function getOutages(bytes32 key) external view returns (uint40[3] memory from, uint40[3] memory to)
 function jobIdOf(bytes32 key) external view returns (bytes32)
 function arbiterClasses(bytes32 key) external view returns (uint64[] memory)
 function isFrozen(bytes32 key) external view returns (bool)

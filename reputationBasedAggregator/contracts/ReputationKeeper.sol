@@ -613,6 +613,10 @@ contract ReputationKeeper is Ownable, KeeperState {
         } else if (c.flags & F_CALL_PENDING != 0) {
             // only an answer to an outstanding call moves callAnsweredAt (round-end freeze checks rely on it)
             c.callAnsweredAt = uint40(block.timestamp);
+            // answered late: the arbiter was frozen from the call's deadline until now. Kept apart from
+            // the call's own fields, which the next call overwrites (the last three; the oldest drops out)
+            uint256 from = uint256(c.callSentAt) + callDeadline;
+            if (block.timestamp > from) outages[key] = (uint256(uint160(outages[key])) << 80) | (from << 40) | block.timestamp;
             c.flags &= ~F_CALL_PENDING;
             _write(key, c);
             _relist(key, m, c);                          // a key registered with head 0, or evicted, joins its lists
@@ -961,7 +965,9 @@ contract ReputationKeeper is Ownable, KeeperState {
      */
     /// @param roundEnd the round's deadline: being frozen is judged then, not at settlement, so an arbiter
     ///        that recovers before settlement is not charged for the outage, and one that stays frozen
-    ///        past settlement gains nothing it would not have had at round end
+    ///        past settlement gains nothing it would not have had at round end. A recovered arbiter's
+    ///        outage is on record (`outages`, its last three), so a health call sent to it between its
+    ///        recovery and the settlement does not change this
     function applyOutcomes(bytes32[] calldata keys, uint8[] calldata codes, uint256 roundEnd) external onlyRole(ROLE_SCORE) {
         if (keys.length != codes.length) revert BadParams();
         Points memory pt = points;
@@ -975,7 +981,7 @@ contract ReputationKeeper is Ownable, KeeperState {
         if (code == 0) return 0;
         Ck memory c = _cur(key);
         if (c.flags & F_REGISTERED == 0 || c.flags & F_BANNED != 0) return 0;
-        if (code & C_COMMITTED == 0 && _frozenWhen(c, roundEnd)) {
+        if (code & C_COMMITTED == 0 && (_frozenWhen(c, roundEnd) || _outageAt(key, roundEnd))) {
             emit OutcomeSkippedFrozen(key);
             return 0;
         }

@@ -198,7 +198,10 @@ timeout), so one deployment serves every class. Local networks get a `MockLinkTo
 - **Rewards are fixed per round at request**, as is the beacon quorum, so an owner change before the
   draw cannot break the escrow arithmetic.
 - **Freeze is judged at round end** (the deadline), not at settlement: an arbiter that recovers before
-  settlement is not charged for the outage. Only an answer to an outstanding call counts.
+  settlement is not charged for the outage. Only an answer to an outstanding call counts. An answer
+  that comes after the call's deadline records the outage (the arbiter's last three, `getOutages`),
+  so a health call sent between the recovery and the settlement, as every draw sends its jurors,
+  does not erase it.
 - **Stake eligibility is checkpointed** (`F_UNDERSTAKED`), so a top-up between B and the draw cannot
   re-roll it. A new `stakeRequirement` applies to an arbiter at its next stake change.
 - **A frozen arbiter can exit.** The operator owner or the keeper owner can run `requestExit` and,
