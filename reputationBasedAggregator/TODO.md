@@ -503,6 +503,15 @@ Changes to make at the next redeployment of the v2 contracts. Nothing here is im
       scores, bans or offense counts from the old keeper: new contracts are a fresh start for the
       arbiters too, and no import power exists. Known cost: a ban does not outlive a keeper. The
       runbook should say so.
+    - **Drafted 2026-12-28: `FIELDING.md`** in this folder, from the source; not rehearsed. It
+      has the two cases step by step, the applications, records, the drain, and a table to fill
+      in at the rehearsal. **Found while writing it (read from the arbiter installer, not
+      tested): one node cannot serve two keepers with the same operator and job id.** The
+      health record names one keeper, and the hash chain is one file per key, which is the same
+      on both keepers; registering on the new keeper retires the chain the old keeper's head is
+      on, so the arbiter is frozen on the old keeper. This bears on item 8 and on every drain:
+      the runbook lists the three ways out (a second job id, a hard switch, or an installer
+      that keeps a record and a chain per keeper).
 11. **A route to a production builder signature that does not pass through the website (owner,
     2026-12-22; studied and simulated the same day, nothing built).** Prototypes and results:
     `/root/verdikta/prototypes/site-free-2026-12-22/` (its `README.md` lists every run).
@@ -556,6 +565,15 @@ Changes to make at the next redeployment of the v2 contracts. Nothing here is im
       (`deployments.json`, `onchain/abi/README.md`, the tool's default) and ship them in
       `@verdikta/common`; add them to the runbook of item 10. In the contracts: item 15's
       `version()` and getters.
+    - **Built 2026-12-28: `scripts/deployment-record.js`** (`test/deployment-record.test.js`).
+      `record` checks each address's code against the build's metadata CID, writes the metadata
+      files and a record of address, code hash and CID, and with `--pin` adds them to an IPFS
+      node; `check` reads a record back against the chain; `abi` recovers the ABI from an
+      address and a gateway. It takes any hardhat project, so it serves both applications too.
+      `deploy/02_keeper.js` now records the keeper with its metadata (it had none). Run
+      read-only against the Base Sepolia deployment: all five contracts recorded and checked.
+      Not done: a real pin, Sourcify, the committed records themselves (they wait for the
+      deployment), the addresses in `@verdikta/common` and the tool's default.
 13. **Tooling that works with the websites unreachable (owner, 2026-12-22).**
     - **Bounty agent scripts** (`skills/verdikta-bounties-onboarding/scripts`). Every escrow
       script stops at `preflightDeployment`, which fetches the site's `/api/docs`
@@ -605,7 +623,11 @@ Changes to make at the next redeployment of the v2 contracts. Nothing here is im
       maker's statement through the site and reads the site's keeper state first
       (`maker/claims.js`, `keeperDrives`). To do: `dispute` pins with the tool's own pinner, and
       can go ahead without the site's keeper when the maker says a keeper of their own will
-      drive the round.
+      drive the round. **Added 2026-12-28** as `maker dispute --own-keeper`: no call to the site,
+      the statement pinned with the tool's pin target, held to its raw CID and read back through
+      the gateway, the keeper's state not read (`tool/src/maker/claims.js`; tested in
+      `test/maker.claims.test.js` against the mock aggregator, not on a live network). `request`
+      is then the only maker verb that needs the site (item 11).
     - **Estimates were honest in simulation.** The bounty suite sends every call with gasLimit =
       `eth_estimateGas` and all 21 scenarios pass, `closeFailedRound` included, so the skill's
       2.5M floor is a margin, not a need (`bounty-integration-run.txt`). The same run shows the
@@ -625,7 +647,14 @@ Changes to make at the next redeployment of the v2 contracts. Nothing here is im
     address and the events come from the site's API, the aggregator's own steps of a round
     (`closeCommits`, `promote`) are not given as calls to send, and it has no gas rule for a
     call sent without the tool). Check the documents' "8,191 blocks is about 27 minutes"
-    against Base's block time.
+    against Base's block time. **Added 2026-12-28 to `agents.txt` (section 11):** the round's own steps
+    as calls to send to the aggregator (`closeCommits`, `promote`, `settle`, `withdrawEth`, with
+    when each is due and the tool's `keep` verbs), and the gas rule for a call sent without the
+    tool; `client/test/agentDocs.test.js` holds both to the tool's source. Still open there:
+    the contract address and the events come from the site's API (waits for item 12's
+    published addresses). **Checked 2026-12-28: the documents are right.** Block timestamps on
+    Base mainnet and Base Sepolia give 0.2 s a block over the last 100, 8,191, 100,000 and
+    1,000,000 blocks, so 8,191 blocks are 1,638 s, about 27 minutes.
 15. **Contract additions that make use without the websites easy (proposed 2026-12-22 from the
     study; none built, sizes from the current artifacts).**
     - **One structured "next step" view per contract**: (action, target, calldata, earliest time,
