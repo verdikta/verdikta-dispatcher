@@ -50,7 +50,9 @@ module.exports = async ({ deployments, getNamedAccounts, ethers, network }) => {
   // every script that takes the ABI from the deployment can call them.
   const hre = require("hardhat");
   const { keeperAbi } = require("../scripts/lib/keeperAbi");
-  const keeperArtifact = await deployments.getArtifact("ReputationKeeper");
+  // the extended artifact carries the build's metadata, which scripts/deployment-record.js holds the
+  // deployed code to (TODO item 12); the plain one left the keeper's record without it
+  const keeperArtifact = await deployments.getExtendedArtifact("ReputationKeeper");
   const keeper = await deploy("ReputationKeeper", {
     ...opts, args: [TOKEN_ADDR], skipIfAlreadyDeployed: true,
     contract: { ...keeperArtifact, abi: keeperAbi(hre) },
