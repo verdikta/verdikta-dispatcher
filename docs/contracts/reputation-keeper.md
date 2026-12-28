@@ -291,6 +291,7 @@ struct ArbiterView {
 function getArbiter(bytes32 key) external view returns (ArbiterView memory)
 function keyOf(address oracle, bytes32 jobId) external pure returns (bytes32)
 function getOutages(bytes32 key) external view returns (uint40[3] memory from, uint40[3] memory to)
+function version() external view returns (string memory)   // "2.1.0", as the aggregator and the beacons
 function jobIdOf(bytes32 key) external view returns (bytes32)
 function arbiterClasses(bytes32 key) external view returns (uint64[] memory)
 function isFrozen(bytes32 key) external view returns (bool)

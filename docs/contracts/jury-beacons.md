@@ -85,6 +85,7 @@ function approved(address aggregator) external view returns (bool)
 function polled() external view returns (uint8)                   // 4
 function quorum() external view returns (uint8)                   // 2
 function timeout() external view returns (uint40)                 // 120 s
+function version() external view returns (string memory)          // "2.1.0", as the aggregator and the keeper
 ```
 
 `result` returns:

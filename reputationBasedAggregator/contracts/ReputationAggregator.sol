@@ -292,6 +292,8 @@ contract ReputationAggregator is Ownable, ReentrancyGuardTransient, Pausable {
     address private immutable link;
     ReputationKeeper public keeper;
     IJuryBeacons public beacons;
+    /// @notice The version of this set of contracts (Version.sol). The keeper and the beacons answer the same.
+    string public constant version = VERDIKTA_VERSION;
 
     // ------------------------------------------------------------------ state
     uint256 public roundCount;

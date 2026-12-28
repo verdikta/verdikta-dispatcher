@@ -276,6 +276,8 @@ function fulfill(bytes32 requestId, uint256[] memory response, string memory cid
 ### View Functions
 
 ```solidity
+// The version of this set of contracts ("2.1.0"). The keeper and the beacons answer the same value
+function version() external view returns (string memory)
 // Result. valid is true from finalization (phase 6) on, also after settlement (phase 7)
 function getEvaluation(bytes32 aggId)
     external view returns (uint256[] memory aggregated, string memory justifications, bool valid)

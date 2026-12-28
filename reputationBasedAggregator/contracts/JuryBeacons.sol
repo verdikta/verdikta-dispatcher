@@ -2,6 +2,7 @@
 pragma solidity ^0.8.23;
 
 import "@openzeppelin/contracts/access/Ownable.sol";
+import "./Version.sol";
 
 interface IBeaconKeeper {
     function pickBeacons(bytes32 seed, uint64 cls, uint256 atBlock, uint256 atTime, uint256 count, uint256 maxFee)
@@ -60,6 +61,8 @@ contract JuryBeacons is Ownable {
     uint8 public constant ST_PENDING = 1;
     uint8 public constant ST_READY = 2;
     uint8 public constant ST_EXPIRED = 3;
+    /// @notice The version of this set of contracts (Version.sol). The aggregator and the keeper answer the same.
+    string public constant version = VERDIKTA_VERSION;
     uint256 private constant OWNER_GAS = 30_000;
     uint256 private constant COLD_ACCOUNT = 2_600;     // the staticcall's first touch of the operator
 

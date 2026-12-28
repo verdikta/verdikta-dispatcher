@@ -646,6 +646,30 @@ Changes to make at the next redeployment of the v2 contracts. Nothing here is im
       key in `Listed`.
     - **Stake attestation and the builder** (item 11): the registry of trusted builders, and the
       listing's claimed builder recorded at `list()`.
+    - **In the source since 2026-12-28, not deployed:**
+      - `version()` on the aggregator, the keeper (through its lens) and the beacons, one value
+        for the set (`contracts/Version.sol`, "2.1.0", held equal by `test/version.test.js`); on
+        the bounty escrow and on stake attestation through their lenses (`BountyRules.VERSION`,
+        `ClaimRules.VERSION`, each its own value, "2.1.0" now). Changed by hand before a
+        deployment whose rules or interface differ. Aggregator 23,138 B (1,438 left); the escrow
+        and stake attestation carry no new code for it.
+      - The `gasleft` check in `BountyEscrow._refundLeftoverEth`
+        (`INLINE_REFUND_GAS_NEEDED`, 375,078: the wallet's 200,000 and the funder's 120,000, each
+        with its 1/64, and 50,000), read at the lens. A resolving call below it reverts with a
+        named reason. Escrow 22,083 B (2,493 left).
+      - Already there, so not added: the keeper's lens and token are two reads from the
+        aggregator (`keeper()`, then `lens()` and `verdiktaToken()`).
+      - Looked at 2026-12-28 and not added, because the gap is not there: a check before
+        `AggregatorLib.payPool`'s capped call, and a named error for a starved settle in
+        `closeFailedRound` and `_poll`. A call starved of its stipend leaves its caller 1/64 of
+        the gas it had, and in each of these places the work that follows costs more than that
+        (the settle-queue entry after the pool pick; the reads and writes after the settle), so
+        the whole transaction reverts and nothing is skipped. The same holds for most of the
+        escrow's refund check above, which mainly gives the revert a name and the recovery its
+        whole budget. `test/aggregator.flow.test.js` holds the pool case: the least gas a draw
+        accepts still pays the pool.
+    - **Still open of the small ones:** the work CID in `WorkSubmitted`; the disclosure key in
+      `Listed` (stake attestation has 687 B left).
     - **Limits to state, not to fix here.** The aggregator owner's `pause` stops new requests
       (starts, re-runs, disputes, appeals) and nothing else; `setLimits`, `setRewards` and
       `setContracts` can strand rounds in flight. Content is kept only by whoever pins it: when

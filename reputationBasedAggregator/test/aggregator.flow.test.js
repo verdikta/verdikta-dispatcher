@@ -1146,6 +1146,23 @@ describe("ReputationAggregator flow (items 14, 9 and 11)", function () {
       await expect(agg.withdrawEthFor(POOL)).to.be.revertedWithCustomError(agg, "NotAuthorized");
     });
 
+    // No gas check is needed in payPool for this: a pick starved of its stipend leaves the draw 1/64 of
+    // what it had, which cannot pay for the settle-queue entry written after it, so the draw reverts.
+    // This test holds that true if the order of the draw's last steps ever changes.
+    it("a drawer cannot starve the pool payment: the least gas a draw accepts still pays it (TODO next iteration, item 15)", async () => {
+      await forfeit();
+      const r = await drv.requestOnly();
+      await mine(3);
+      const call = agg.connect(requester).drawJury;
+      const passes = (gasLimit) => call.staticCall(r.aggId, { gasLimit }).then(() => true, () => false);
+      let lo = 300_000n, hi = 16_000_000n;                                     // lo fails, hi passes
+      expect(await passes(lo)).to.equal(false);
+      expect(await passes(hi)).to.equal(true);
+      while (hi - lo > 500n) { const mid = (lo + hi) / 2n; if (await passes(mid)) hi = mid; else lo = mid; }
+      const rcpt = await (await call(r.aggId, { gasLimit: hi })).wait();
+      expect(eventArgs(rcpt, "PoolPayment").length).to.equal(1);
+    });
+
     it("the keeper picks only available arbiters, in two tries at most; with none the pool waits", async () => {
       expect(await keeper.registryLength()).to.equal(12n);
       const seed = (i) => ethers.id(`seed ${i}`);

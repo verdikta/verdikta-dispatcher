@@ -2,6 +2,7 @@
 pragma solidity ^0.8.23;
 
 import "./KeeperState.sol";
+import "./Version.sol";
 
 /// @dev holds the slot Ownable's owner takes in ReputationKeeper, so KeeperState's variables sit in the
 ///      same slots in both contracts
@@ -36,6 +37,8 @@ contract ReputationKeeperLens is KeeperOwnerSlot, KeeperState {
     uint40 public constant MAX_DRAW_AGE = K_MAX_DRAW_AGE;
     uint40 public constant MIN_EVICT_AFTER = K_MIN_EVICT_AFTER;
     address public constant DEAD = K_DEAD;
+    /// @notice The version of this set of contracts (Version.sol), answered at the keeper's address.
+    string public constant version = VERDIKTA_VERSION;
 
     struct ArbiterView {
         address oracle;
