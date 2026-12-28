@@ -600,9 +600,13 @@ Changes to make at the next redeployment of the v2 contracts. Nothing here is im
       the site keeper's rules (a pass is left to its hunter unless `--finalize-passes`; a result
       that does not pass waits 300 s; at most 4 sends per step; gas floors and the per-transaction
       cap) and `integration/test/chainKeeper.test.js` (22 passing in the integration suite). Not
-      run on a live network. Still open from this item: local archive building and pinning for
-      create and submit, the listing from the chain, the start's gas rule, and the
-      stake-attestation twin.
+      run on a live network. **Built 2026-12-28:** the listing
+      from the chain (`bounty_worker_min.js` with `VERDIKTA_DIRECT=1` walks `bountyCount` with
+      `getBounties`, no API key) and the start's gas rule in the scripts' executor (the server's
+      figures, held equal by a test). Still open from this item: local archive building and
+      pinning for create and submit (needs decisions: the pin service and its credential, what
+      replaces the site's check of model availability, and how the site learns of a bounty
+      created without it), and the stake-attestation twin of the keeper.
     - **Stake-attestation hunter tool.** No verb for `expire`, `confirm`, `recoverLeftoverEth`,
       or the aggregator's `closeCommits`, `promote`, `settle` and `withdrawEth`: **added
       2026-12-28** as `verdikta-attest keep <verb>` (`tool/src/keep.js`, `test/keep.test.js`):
