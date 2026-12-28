@@ -586,7 +586,12 @@ Changes to make at the next redeployment of the v2 contracts. Nothing here is im
       create and submit, the listing from the chain, the start's gas rule, and the
       stake-attestation twin.
     - **Stake-attestation hunter tool.** No verb for `expire`, `confirm`, `recoverLeftoverEth`,
-      or the aggregator's `closeCommits`, `promote`, `settle` and `withdrawEth`. Fixed 2026-12-23
+      or the aggregator's `closeCommits`, `promote`, `settle` and `withdrawEth`: **added
+      2026-12-28** as `verdikta-attest keep <verb>` (`tool/src/keep.js`, `test/keep.test.js`):
+      `expire`, `confirm`, `recover`, `close-commits`, `promote`, `settle-round` on a claim, and
+      `withdraw-rewards`. Each is one call, sent only when its dry run passes; the round's steps
+      go to the aggregator the contract names. Tested against the mock aggregator, not on a live
+      network. Fixed 2026-12-23
       (applications `db198bbf`): `claim` sent `drawJury` under the 3,000,000 gas bound for light
       calls, and a 12-seat draw is estimated at 2.76M, 3.47M with the tool's margin, so the tool
       could not draw on a Large or Jumbo listing and the undrawn round's prepay was lost. The draw
