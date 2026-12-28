@@ -603,10 +603,21 @@ Changes to make at the next redeployment of the v2 contracts. Nothing here is im
       run on a live network. **Built 2026-12-28:** the listing
       from the chain (`bounty_worker_min.js` with `VERDIKTA_DIRECT=1` walks `bountyCount` with
       `getBounties`, no API key) and the start's gas rule in the scripts' executor (the server's
-      figures, held equal by a test). Still open from this item: local archive building and
-      pinning for create and submit (needs decisions: the pin service and its credential, what
-      replaces the site's check of model availability, and how the site learns of a bounty
-      created without it), and the stake-attestation twin of the keeper.
+      figures, held equal by a test). **Built 2026-12-28, not yet committed:** direct create
+      and submit (`create_bounty.js` and `submit_to_bounty.js` with `VERDIKTA_DIRECT=1`; new
+      `_direct.js`, `_pin.js`, `_zip.js`). The package builder and the work-file rules moved to
+      `example-bounty-program/shared/evaluationPackage.js` and `shared/submissionPackage.js`
+      (the server requires them; byte copies are vendored into the skill and held equal by
+      tests). Decisions taken: pins go to the owner's target (kubo, filebase or pinata; token
+      from the environment or a mode-600 file) and are read back through a gateway before
+      anything is signed; jury models are checked against a shipped snapshot of the class map,
+      and against `@verdikta/common` when it is installed; the site learns of the bounty from
+      its event sync (a test feeds a directly built package to `fetchEvaluationMetadata`).
+      Checked in tests only, with an in-memory and a local stand-in IPFS node: not run against
+      a real pin service or a live network. Still open from this item: direct mode does not
+      check that an arbiter can serve the class (the site's `checkClassCoverage` reads the
+      keeper; not ported), mutual wagers are refused in direct mode, `preflight.js` still
+      needs the site, and the stake-attestation twin of the keeper.
     - **Stake-attestation hunter tool.** No verb for `expire`, `confirm`, `recoverLeftoverEth`,
       or the aggregator's `closeCommits`, `promote`, `settle` and `withdrawEth`: **added
       2026-12-28** as `verdikta-attest keep <verb>` (`tool/src/keep.js`, `test/keep.test.js`):
