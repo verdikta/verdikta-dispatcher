@@ -138,7 +138,11 @@ timeout), so one deployment serves every class. Local networks get a `MockLinkTo
   estimate). Longer reveals are cut to their first value. Read the scores with
   `getOutcomeScores(aggId, 0)`. Two-number reveals stay two-dimensional, since nothing says the two
   add up. When two lengths are equally common the longer wins (v1 took the shorter), so exactly half
-  the reveals can't cut a round's outcomes: shorter reveals are zero-filled instead.
+  the reveals can't cut a round's outcomes: shorter reveals are zero-filled instead. More than half
+  can: the length is the most common one among all counted reveals, those outside the cluster
+  included, and it is set before the cluster is chosen. After that step no reveal outside the cluster
+  changes the result's values. A consumer checks that the result has the number of values it asked
+  for (TODO, next iteration, item 7).
 - **Otherwise the cluster is the tightest nearest-neighbour group.** For each counted reveal, its group is it
   and its P − 1 nearest; the cluster is the group with the smallest sum of pairwise distances. v1's greedy rule let identical colluders seed the cluster and pull its
   mean (4 colluders at Jumbo: about 6 points; now about 1). With 2 colluders among Small's or

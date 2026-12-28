@@ -451,6 +451,12 @@ Changes to make at the next redeployment of the v2 contracts. Nothing here is im
      therefore affect how many values the aggregate has. A consumer must check that the aggregate
      has the number of values it asked for." Bring `docs/contracts/reputation-aggregator.md` and
      `docs/advanced/oracle-selection.md` into line with it.
+   - **Documents done 2026-12-28:** those two and this folder's README now say that all counted
+     reveals set the length, that the cluster protects the values only, and that a consumer checks
+     the length. **Still to do at the next listing:** guarantee 5 in
+     `reputationBasedAggregator/foundry/listing/SCOPE.md`, which is not on `beacon` (branch
+     `claude/sa-dispatcher-listings`, commit `4c00d8a`), and which also says "cut" for longer
+     reveals where the proposed text above names only the padding.
    - **Limits.** The new wording did not affect claim 3, which was judged on the text at the listed
      commit.
    - **Open, not decided: change the code instead.** Options weighed 2026-12-21, none built: the

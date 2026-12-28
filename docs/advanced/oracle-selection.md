@@ -136,12 +136,14 @@ The aggregator accepts a jury with `K ≥ M ≥ N ≥ P ≥ 1`, `N ≤ 40`, `P �
 
 ### The Cluster
 
-Reveals are first brought to their most common length (ties to the longer), cutting or zero-filling the others. Then:
+Reveals are first brought to their most common length (ties to the longer), cutting or zero-filling the others. Every counted reveal has a say in that length, including those that end up outside the cluster. Then:
 
 - **One-number answers** (length 1): the exact cluster, the P consecutive values in sorted order with the smallest spread (the least trimmed squares location estimate).
 - **Longer vectors**: TODO item 10's nearest-neighbour rule. For each counted reveal, its group is it and its P − 1 nearest (squared Euclidean distance); the cluster is the group with the smallest sum of pairwise distances. It replaces v1's greedy rule, which let identical colluders seed the cluster and pull its mean. For P = 2 both rules give the closest pair.
 
 Ties go by `keccak256(blockhash(B+1), slot)`, not by reveal order, so the fastest arbiter gains nothing from equal scores.
+
+What the cluster does and does not protect: once the reveals share a length, no reveal outside the cluster changes the values of the result. The number of values is set before the cluster is chosen, by all counted reveals, so a requester must check that the result has the length it asked for. With N = 5 and P = 2, three one-value reveals and two two-value reveals give a one-value result.
 
 ## Parameters Reference
 

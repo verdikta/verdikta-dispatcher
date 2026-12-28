@@ -695,7 +695,8 @@ The repository's scripts drive a v2 round from the request to its result: `singl
 
 ## Scoring and Aggregation
 
-- **Normalization.** The counted reveals are resized to their most common length, truncating or zero-filling. On a tie the longer length wins.
+- **Normalization.** The counted reveals are resized to their most common length, truncating or zero-filling. On a tie the longer length wins. This step comes before the cluster is chosen and counts every counted reveal, so reveals that end up outside the cluster help decide how many values the result has. After it, no reveal outside the cluster changes the result's values.
+- **Check the length.** A consumer must check that the result has the number of values it asked for, and treat any other length as no result. With N = 5 and P = 2, three one-value reveals and two two-value reveals give a one-value result. A shorter reveal that lands inside the cluster is zero-filled and averaged in, so the result's length can be right while a value is pulled toward zero; the request's own rules for arbiters are the only guard against that.
 - **One-number answers.** When single values are the most common length, the cluster is exact: the P consecutive values, in sorted order, with the smallest sum of pairwise squared differences. Longer reveals are cut to their first value.
 - **Vectors.** For each counted reveal, its group is the reveal and its P − 1 nearest by squared Euclidean distance. The cluster is the group with the smallest sum of pairwise distances (item 10).
 - **Ties** go by `keccak256(sealed hash, slot)`, not by reveal order.
