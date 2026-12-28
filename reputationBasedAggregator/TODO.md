@@ -673,8 +673,15 @@ Changes to make at the next redeployment of the v2 contracts. Nothing here is im
         escrow's refund check above, which mainly gives the revert a name and the recovery its
         whole budget. `test/aggregator.flow.test.js` holds the pool case: the least gas a draw
         accepts still pays the pool.
-    - **Still open of the small ones:** the work CID in `WorkSubmitted`; the disclosure key in
-      `Listed` (stake attestation has 687 B left).
+    - **Decided 2026-12-28, not to do:** the work CID in `WorkSubmitted` and the disclosure key
+      in `Listed`. Both are readable on chain already (`getSubmission`, `getListing`), and each
+      is written once and never replaced or deleted (`BountyEscrow.sol` `s.hunterCid`, set when
+      the submission is created; `StakeAttestation.sol` `l.disclosureKey`, set in `list()`), so
+      a log would record nothing the view does not. Changing either event's signature would
+      break decoding of the contracts deployed today and stake attestation's pinned-interface
+      test; a new event beside each would cost gas on every submission and listing, and bytes
+      stake attestation is short of (687 B left). Revisit only if either value becomes
+      replaceable.
     - **Limits to state, not to fix here.** The aggregator owner's `pause` stops new requests
       (starts, re-runs, disputes, appeals) and nothing else; `setLimits`, `setRewards` and
       `setContracts` can strand rounds in flight. Content is kept only by whoever pins it: when
