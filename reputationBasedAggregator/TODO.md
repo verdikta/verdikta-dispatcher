@@ -603,7 +603,7 @@ Changes to make at the next redeployment of the v2 contracts. Nothing here is im
       run on a live network. **Built 2026-12-28:** the listing
       from the chain (`bounty_worker_min.js` with `VERDIKTA_DIRECT=1` walks `bountyCount` with
       `getBounties`, no API key) and the start's gas rule in the scripts' executor (the server's
-      figures, held equal by a test). **Built 2026-12-28, not yet committed:** direct create
+      figures, held equal by a test). **Built 2026-12-28 (applications `f49ba4ec`):** direct create
       and submit (`create_bounty.js` and `submit_to_bounty.js` with `VERDIKTA_DIRECT=1`; new
       `_direct.js`, `_pin.js`, `_zip.js`). The package builder and the work-file rules moved to
       `example-bounty-program/shared/evaluationPackage.js` and `shared/submissionPackage.js`
