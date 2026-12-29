@@ -1606,8 +1606,11 @@ the randomness exists.
   - **Starting the stage:** the first `drawJury` seals and starts it, unrewarded. The second draws and
     earns the reward, with the requester's 30 s priority counted from the quorum.
   - **Missed quorum:** a draw after the 120 s deadline fails the round. The answering beacon is paid
-    and the rest goes to the treasury. If fewer than 2 candidates exist at B, the round is refunded
-    (pool shortage).
+    and the rest goes to the treasury. If no candidate exists at B, the round is refunded
+    (pool shortage). **Since 2026-12-29 (owner decision):** with some candidates but fewer than
+    the quorum, the ones found repeat in pick order to fill it, as a thin pool repeats jurors:
+    called once, paid per seat, charged once if silent. For testing and build-up; one arbiter
+    alone in a class then supplies the whole mix. JuryBeacons 4,445 B.
   - **Payment:** each used beacon's operator owner is read with a 30k stipend at the draw. An owner that
     cannot be read goes unpaid, and the draw goes ahead.
   - **Cost:** about 0.39M gas to start. A beacon answer is an ordinary health answer (123k). Jumbo is

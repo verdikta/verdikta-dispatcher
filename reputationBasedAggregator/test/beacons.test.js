@@ -252,15 +252,96 @@ describe("JuryBeacons (item 9's beacon flag)", function () {
     await keeper.connect(first[0].node).answerHealthCall(first[0].key, first[0].ch.next());
   });
 
-  it("fewer beacon candidates at B than the quorum: the round fails and the requester is refunded", async () => {
-    for (const a of arbs.slice(1)) await keeper.setPaused(a.key, true);
-    const r = await drv.requestOnly();
-    await mine(1);
-    const rc = await (await agg.connect(stranger).drawJury(r.aggId)).wait();
-    expect(ev(agg, rc, "EvaluationFailed").length).to.equal(1);
-    expect(await agg.isFailed(r.aggId)).to.equal(true);
-    const [, , , , received] = await agg.getRoundInfo(r.aggId);
-    expect(await agg.ethOwed(requester.address)).to.equal(received);
+  describe("a thin pool: fewer beacon candidates at B than the quorum", () => {
+    const owed = async (a) => agg.ethOwed(await a.op.owner());
+    const score = async (a) => { const x = await keeper.getArbiter(a.key); return [x.timeliness, x.quality]; };
+
+    it("one arbiter alone fills the quorum and the jury: the round completes, and it is paid and scored per seat", async () => {
+      const solo = arbs[0];
+      for (const a of arbs.slice(1)) await keeper.setPaused(a.key, true);
+      const s0 = await score(solo);
+      const soloOwner = await solo.op.owner();
+      const r = await drv.requestOnly();
+      await drv.beaconStage(r);                                                // one call, one answer
+      expect(r.beacons.map((b) => [b.index, b.key])).to.deep.equal([[0, solo.key], [1, solo.key]]);
+      expect([...(await beacons.getBeacons(agg.target, r.aggId))[0]]).to.deep.equal([solo.key, solo.key]);
+      const hc = ev(keeper, r.beaconRcpt, "HealthCall");
+      expect(hc.length).to.equal(1);                                           // repeated in the list, called once
+      await mine(1);
+      const [st, , , payees] = await beacons.result(agg.target, r.aggId);
+      expect(st).to.equal(ST.READY);                                           // its one value counts at both indexes
+      expect([...payees]).to.deep.equal([await solo.op.owner(), await solo.op.owner()]);
+      await drv.draw(r, { waitBlocks: 0 });
+      expect(await phase(r)).to.equal(PH.COMMIT);
+      const paid = ev(agg, r.rcpt, "BeaconPayment");
+      expect(paid.map((p) => [p.payee, p.amount])).to.deep.equal(Array(2).fill([await solo.op.owner(), H.MAX_FEE]));   // paid per beacon seat
+      expect(await juryKeys(r)).to.deep.equal(Array(6).fill(solo.key));        // and every jury seat is its own
+      // a job and a base fee for each of the six seats
+      const base = ev(agg, r.rcpt, "BasePayment");
+      expect(base.map((b) => [Number(b.pollIndex), b.payee])).to.deep.equal([0, 1, 2, 3, 4, 5].map((i) => [i, soloOwner]));
+      await drv.answerAll(r);
+      for (let sl = 0; sl < 6; sl++) await drv.commit(r, sl, H.vec(600_000));
+      if (!r.closing) { await time.increase(Number(await agg.tPlus()) + 1); await drv.closeCommits(r); }
+      await drv.promote(r);
+      const prom = drv.promotedSlots(r);
+      for (const sl of prom) await drv.reveal(r, sl);
+      await time.increase(Number((await agg.getJury(r.aggId)).timeout) + 1);
+      const rc = await drv.settle(r);
+      // a bonus for each seat that was promoted and revealed, and one score update per seat
+      const bonus = (await agg.queryFilter(agg.filters.BonusPayment(r.aggId))).map((e) => e.args);
+      expect(bonus.length).to.be.greaterThan(1);
+      expect(new Set(bonus.map((b) => Number(b.pollIndex))).size).to.equal(bonus.length);
+      for (const b of bonus) expect(b.payee).to.equal(soloOwner);
+      const updates = ev(keeper, rc, "ScoresUpdated").filter((u) => u.key === solo.key);
+      expect(updates.length).to.equal(6);
+      const [t1, q1] = await score(solo);
+      expect(t1 > s0[0] && q1 > s0[1]).to.equal(true);
+      expect(await owed(solo)).to.be.greaterThan(0n);
+    });
+
+    it("a silent beacon that fills the quorum alone is charged once, not once per seat", async () => {
+      const solo = arbs[0];
+      for (const a of arbs.slice(1)) await keeper.setPaused(a.key, true);
+      const r = await drv.requestOnly();
+      await drv.beaconStage(r, { answering: 0 });
+      expect(r.beacons.length).to.equal(2);
+      const before = (await keeper.getArbiter(solo.key)).timeliness;
+      await time.increase(121);
+      await agg.connect(stranger).drawJury(r.aggId);
+      expect(await phase(r)).to.equal(PH.FAILED);                              // quorum missed
+      await beacons.chargeSilent(agg.target, r.aggId);
+      expect((await keeper.getArbiter(solo.key)).timeliness).to.equal(before - 400n);
+      await expect(beacons.chargeSilent(agg.target, r.aggId)).to.be.revertedWithCustomError(keeper, "BadParams");
+    });
+
+    it("three candidates and a quorum of 4: the fourth seat repeats the first pick; two for a quorum of 2 are not repeated", async () => {
+      for (const a of arbs.slice(3)) await keeper.setPaused(a.key, true);
+      const two = await drv.requestOnly();                                     // quorum 2, 3 candidates
+      await drv.beaconStage(two, { answering: 0 });
+      expect(new Set(two.beacons.map((b) => b.key)).size).to.equal(3);         // the pick as it is
+      await beacons.setParams(4, 4, 120);
+      for (const b of two.beacons) await keeper.connect(b.arb.node).answerHealthCall(b.key, b.arb.ch.next());
+      const r = await drv.requestOnly();                                       // escrows and fixes quorum 4
+      await drv.beaconStage(r);
+      const keys = r.beacons.map((b) => b.key);
+      expect(keys.length).to.equal(4);
+      expect(new Set(keys.slice(0, 3)).size).to.equal(3);
+      expect(keys[3]).to.equal(keys[0]);
+      await drv.draw(r, { waitBlocks: 0 });
+      expect(await phase(r)).to.equal(PH.COMMIT);
+      expect(ev(agg, r.rcpt, "BeaconPayment").length).to.equal(4);
+    });
+
+    it("no candidate at all: the round fails and the requester is refunded", async () => {
+      for (const a of arbs) await keeper.setPaused(a.key, true);
+      const r = await drv.requestOnly();
+      await mine(1);
+      const rc = await (await agg.connect(stranger).drawJury(r.aggId)).wait();
+      expect(ev(agg, rc, "EvaluationFailed").length).to.equal(1);
+      expect(await agg.isFailed(r.aggId)).to.equal(true);
+      const [, , , , received] = await agg.getRoundInfo(r.aggId);
+      expect(await agg.ethOwed(requester.address)).to.equal(received);
+    });
   });
 
   it("frozen, paused, exiting and blocked arbiters are not picked as beacons", async () => {

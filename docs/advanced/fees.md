@@ -137,7 +137,7 @@ The refund, `received − baseFees − bonuses − rewards`, is credited once, w
 |---------------------|------|-----------|
 | Result (phase 6) | at finalization | requester |
 | Draw found no eligible arbiter (phase 8) | at the draw | requester (no jury could be drawn) |
-| Beacon stage: fewer candidates than the quorum (phase 8) | at the first `drawJury` | requester |
+| Beacon stage: no candidate (phase 8; with some but fewer than the quorum, they repeat) | at the first `drawJury` | requester |
 | Beacon quorum missed by the deadline (phase 8) | at the second `drawJury`; the beacons that answered are paid | **arbiter pool** |
 | No jury after the beacon stage (phase 8) | at the second `drawJury`; the beacons are paid | requester if the keeper's walk covers the whole class list as of the request block (`scansAllAt(class, B)`), else **arbiter pool** |
 | Dead in the commit phase with fewer than M commits (phase 8) | at `settle` | requester |

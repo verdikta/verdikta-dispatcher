@@ -24,7 +24,9 @@ A beacon round goes like this:
     - if ready, the jury is drawn with the mixed seed. The requester's 30 s draw priority runs from `readyAt`, when the quorum-th value arrived;
     - if expired, the round ends with no result (phase 8, `EvaluationFailed(aggId, 2)`), and the unspent prepay goes to the arbiter pool (`ethOwed(address(0))`, paid out to random registered arbiters at later draws), since a refund would be a free re-roll.
 
-If the keeper finds fewer candidates than the quorum, `start` returns the count without starting the stage. The aggregator then fails the round at the first call and refunds the requester (`EvaluationFailed(aggId, 1)`).
+If the keeper finds some candidates but fewer than the quorum, the ones found are repeated in pick order to fill it (seat k holds pick k mod m), as a thin pool repeats jurors. A repeated beacon gets one health call, its one value counts at each of its seats, and it is paid for each; if it stays silent it is charged once. This is for testing, start-up and niche classes: the draw is then protected only by the distinct beacons, and one arbiter alone in a class supplies the whole mix.
+
+If the keeper finds no candidate, `start` returns 0 without starting the stage. The aggregator then fails the round at the first call and refunds the requester (`EvaluationFailed(aggId, 1)`).
 
 ### Why it resists steering
 

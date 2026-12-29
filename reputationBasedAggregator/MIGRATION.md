@@ -157,8 +157,8 @@ Behaviour BountyEscrow must allow for:
 - **Refunds land in `ethOwed[wallet]`:**
   - at finalization for a successful round;
   - at settlement for a failed round;
-  - at the draw for a pool shortage (no eligible arbiter, or fewer beacon candidates than the
-    quorum).
+  - at the draw for a pool shortage (no eligible arbiter; with some but fewer beacon candidates
+    than the quorum, the ones there are repeat to fill it).
 - **Credit covers only what `msg.value` does not.** Sending exactly `maxTotalFee` leaves the wallet's
   credit untouched, and an overpayment returns to credit.
 - **Fees per class.** The fee per class must stay at or below `maxOracleFee()`. K/M/N/P and the

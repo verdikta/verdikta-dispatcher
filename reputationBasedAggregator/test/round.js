@@ -64,7 +64,13 @@ class RoundDriver {
     round.beacons = rcpt.logs.filter((l) => l.topics[0] === topic).map((l) => bc.interface.parseLog(l).args)
       .map((a) => ({ index: Number(a.index), key: a.key, arb: this.byKey.get(a.key) }));
     const n = answering ?? round.beacons.length;
-    for (const b of round.beacons.slice(0, n)) await this.answerBeacon(round, b.index);
+    // a thin pool repeats a beacon at several indexes: it got one call and answers once
+    const answered = new Set();
+    for (const b of round.beacons.slice(0, n)) {
+      if (answered.has(b.key)) continue;
+      answered.add(b.key);
+      await this.answerBeacon(round, b.index);
+    }
     return rcpt;
   }
 

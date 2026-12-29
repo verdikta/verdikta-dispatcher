@@ -32,6 +32,13 @@ interface IBeaconKeeper {
  *         beacon-index order, and the aggregator draws the jury with keccak256(aggId, blockhash(B+1),
  *         mix). With fewer, the round ends with no result.
  *
+ *         A thin pool (testing, start-up, a niche class): when the keeper finds fewer beacons than
+ *         the quorum, the ones found are repeated in pick order to fill it (index k holds pick
+ *         k mod m), as a thin pool repeats jurors. A repeated beacon's one value counts at each of
+ *         its indexes and it is paid for each; if silent it is charged once. The draw is then no
+ *         better protected than by the distinct beacons alone: one arbiter alone in a class
+ *         supplies the whole mix. Only a class with no eligible arbiter fails the stage.
+ *
  *         Why this resists steering:
  *           - the pick depends only on blockhash(B+1) and the state as of B, and each value is the
  *             next one after the head at the end of B+1, so it was fixed before anyone but the builder
@@ -97,7 +104,9 @@ contract JuryBeacons is Ownable {
 
     /**
      * @notice Start the beacon stage of a draw (aggregator only, once per request). Returns the number of
-     *         beacons picked; with fewer than `quorum_` the caller should fail the round (pool shortage).
+     *         beacon seats: the keeper's pick, filled up to `quorum_` with repeats when the pool is
+     *         thin. 0 when the class has no eligible arbiter: with fewer than `quorum_` the caller
+     *         should fail the round (pool shortage).
      * @param seed    entropy for the pick (from blockhash(B+1))
      * @param quorum_ the values the aggregator escrowed for (fixed at request)
      * @param maxFee  the round's fee ceiling: only arbiters that could be jurors are picked
@@ -113,7 +122,14 @@ contract JuryBeacons is Ownable {
         uint8 count = polled < quorum_ ? quorum_ : polled;
         bytes32[] memory keys = keeper.pickBeacons(seed, cls, atBlock, atTime, count, maxFee);
         picked = keys.length;
-        if (picked < quorum_ || quorum_ == 0) return picked;
+        if (picked == 0 || quorum_ == 0) return 0;
+        if (picked < quorum_) {
+            // a thin pool: repeat the pick in order up to the quorum
+            bytes32[] memory filled = new bytes32[](quorum_);
+            for (uint256 i = 0; i < quorum_; i++) filled[i] = keys[i % picked];
+            keys = filled;
+            picked = quorum_;
+        }
         uint40 dl = uint40(block.timestamp) + timeout;
         q.atBlock = uint32(atBlock);
         q.startedAt = uint40(block.timestamp);
@@ -207,11 +223,19 @@ contract JuryBeacons is Ownable {
     ///         itself and that the keys are its own pick for this stage).
     function chargeSilent(address aggregator, bytes32 aggId) external {
         Req storage q = reqs[aggregator][aggId];
-        keeper.missedBeacons(q.keys, q.atBlock, q.startedAt, q.deadline);
+        // the keeper's own pick, without the repeats of a thin pool: a silent beacon is charged once
+        // (a pick has no repeats and the fill starts again at its first key, so the pick ends there)
+        bytes32[] memory keys = q.keys;
+        uint256 n = keys.length;
+        for (uint256 i = 1; i < n; i++) {
+            if (keys[i] == keys[0]) { n = i; break; }
+        }
+        assembly ("memory-safe") { mstore(keys, n) }
+        keeper.missedBeacons(keys, q.atBlock, q.startedAt, q.deadline);
         emit SilentCharged(aggregator, aggId);
     }
 
-    /// @notice The request's beacons, the request block B (values are the first reveals after B+1)
+    /// @notice The request's beacons (with a thin pool's repeats), the request block B (values are the first reveals after B+1)
     ///         and the deadline.
     function getBeacons(address aggregator, bytes32 aggId)
         external

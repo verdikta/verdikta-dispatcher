@@ -311,7 +311,12 @@ timeout), so one deployment serves every class. Local networks get a `MockLinkTo
   - the beacon that answered in time is paid;
   - the rest of the prepay goes to the arbiter pool, since a refund would be a free re-roll;
   - silent beacons are frozen by their health call, and are not scored.
-- **Pool shortage.** If fewer than 2 candidates qualify, the round fails with a refund, as for an empty
+- **Thin pool.** If fewer candidates than the quorum qualify, the ones found repeat in pick order to
+  fill it, as a thin pool repeats jurors (testing, start-up, a niche class). A repeated beacon is
+  called once, its one value counts at each of its seats and it is paid for each; if silent it is
+  charged once. The draw is then protected only by the distinct beacons: one arbiter alone in a class
+  supplies the whole mix.
+- **Pool shortage.** If no candidate qualifies, the round fails with a refund, as for an empty
   jury pool.
 - **Jury shortage after the stage.** If the jury can't be drawn once the values are in, the beacons
   are paid. The rest is refunded only if selection walks the whole class list as of the request block (`keeper.scansAllAt`), so
