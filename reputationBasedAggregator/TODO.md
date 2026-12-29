@@ -315,6 +315,30 @@ Changes to make at the next redeployment of the v2 contracts. Nothing here is im
 5. **A Jumbo draw with excluded classes can exceed the per-transaction gas cap: make the exclusion
    check one storage read** (found 2026-12-17; direction decided 2026-12-17, to revisit before the
    deploy).
+   - **In the source since 2026-12-29, not deployed:** the tag word, as decided. One word per
+     arbiter (`KeeperState.classTags`), five lanes of 51 bits, written by `registerArbiter` and
+     cleared by `completeExit`; `_excluded` reads it once and compares all five lanes at once
+     against the tag of each excluded id. Five lanes, not the eight of the prototype, because the
+     limit stays 5: the wider tag (50 hashed bits and a marker bit) takes the chance of a wrong
+     exclusion from about 1e-8 to about 2e-14 per arbiter and draw, and a hit is accepted as
+     excluded (confirming it exactly would read the class list again for every arbiter that
+     really is excluded, which is the cost this removes). More than 5 classes would need
+     narrower tags (`MAX_CLASSES`, `TAG_BITS`).
+     - Measured, each case on a pool no draw has touched (`test/gas.test.js`, 420 arbiters of
+       five classes in the class, 360 of them in an excluded class, four excluded ids with the
+       held one compared last, 50/38/27/17): 15.07M to 15.21M gas without beacons and 15.10M
+       to 15.38M with (it varies with the seed), against 17.42M before and the 16,777,216 cap.
+       The test fails under 1M of margin. A second draw on the same pool costs about 2M less.
+     - Tests (`test/aggregator.exclude.test.js`): the class in each of an arbiter's five
+       positions and the id in each of the requester's four; ids nobody holds exclude nobody; a
+       class named twice at registration; an arbiter that exits and registers with other
+       classes is judged by the new ones.
+     - Keeper 22,195 B (2,381 left). No interface change: no new function, event or error.
+     - Still as before: the scan itself is what remains (a draw that visits 400 costs about
+       3.3M more than one that stops at 60), so the margin at `maxScan` 400 stays under about
+       1.7M, and the 25 stipend-burning seats `gas.test.js` asks of an honest draw do not fit
+       in this worst case as well. The options below for more margin stay open for the look
+       before deploying.
    - **Decided (owner, 2026-12-17):** the tag fix below; `maxScan` stays 400; an arbiter registers
      in at most 5 classes, as now (8 was chosen first and taken back the same day, to leave draws
      with exclusions more room under the cap). The other options stay listed here, and the choice

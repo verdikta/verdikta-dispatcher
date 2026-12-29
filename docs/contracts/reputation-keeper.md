@@ -79,7 +79,7 @@ v2 does not check the operator's ERC-165 interface or its keeper list at registr
 
 **A head of 0** is for registration from a browser, which cannot hold the chain. The arbiter starts frozen in re-sync (flags 16 and 64), and its node's health job sets the chain with its first answer (see [Health Calls](#health-calls)).
 
-**A new key** starts with both scores at `points().start` (500). **A returning key** (after `completeExit`) starts anew in the same way, with no offenses, and takes its classes from the new registration. Its owner could get the same by registering under another job ID, and a key therefore cannot carry scores out of the classes it earned them in (see the aggregator's [excluded classes](reputation-aggregator.md#excluded-classes)). A banned key never returns. Each class takes a slot freed by an earlier exit before the list grows.
+**A new key** starts with both scores at `points().start` (500). **A returning key** (after `completeExit`) starts anew in the same way, with no offenses, and takes its classes from the new registration. Its owner could get the same by registering under another job ID, and a key therefore cannot carry scores out of the classes it earned them in (see the aggregator's [excluded classes](reputation-aggregator.md#excluded-classes)). A banned key never returns. Each class takes a slot freed by an earlier exit before the list grows. The registration also writes the arbiter's word of class tags, which a draw's exclusion check reads in place of the class list; `completeExit` clears it. The word holds five tags, which is why an arbiter registers in at most 5 classes.
 
 Emits `ArbiterRegistered(key, oracle, jobId, fee)`.
 

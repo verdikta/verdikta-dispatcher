@@ -188,6 +188,24 @@ abstract contract KeeperState {
     ///      later call, so a round that ended inside an outage is judged as it was however late it
     ///      settles (see _frozenWhen, which knows the latest call only)
     mapping(bytes32 => uint256) internal outages;
+    /// @dev One word of class tags per arbiter, for the exclusion check of a draw (_excluded): the
+    ///      arbiter's k-th class has its tag in bits [51k, 51k + 51), an unused lane is 0, bit 255 is
+    ///      unused. Written with classesOf at registration and cleared with it by completeExit. Five
+    ///      lanes is the most classes an arbiter registers (MAX_CLASSES); more would need narrower tags.
+    mapping(bytes32 => uint256) internal classTags;
+    uint256 internal constant MAX_CLASSES = 5;
+    uint256 internal constant TAG_BITS = 51;
+    /// @dev bit 0 of each of the five lanes; times a tag it repeats the tag in every lane
+    uint256 internal constant TAG_LOW = 1 | (1 << 51) | (1 << 102) | (1 << 153) | (1 << 204);
+    /// @dev the top bit of each lane
+    uint256 internal constant TAG_HIGH = TAG_LOW << 50;
+
+    /// @dev The tag of class `cl` for arbiter `key`: 50 bits of a hash over both, and bit 0 set so that
+    ///      no tag equals an unused lane. Keyed by the arbiter, whose owner alone chooses its classes,
+    ///      so nobody can make another's arbiter carry the tag of a class it is not in.
+    function _tag(bytes32 key, uint64 cl) internal pure returns (uint256) {
+        return (uint256(keccak256(abi.encode(key, cl))) & ((1 << TAG_BITS) - 1)) | 1;
+    }
 
     // ------------------------------------------------------------------ read helpers
     function _cur(bytes32 key) internal view returns (Ck memory c) {

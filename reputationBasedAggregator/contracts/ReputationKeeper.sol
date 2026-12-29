@@ -418,7 +418,7 @@ contract ReputationKeeper is Ownable, KeeperState {
         external
     {
         if (oracle.code.length == 0 || fee == 0) revert BadParams();
-        if (classes.length == 0 || classes.length > 5) revert BadClasses();
+        if (classes.length == 0 || classes.length > MAX_CLASSES) revert BadClasses();
         if (msg.sender != owner() && msg.sender != IOracleOwner(oracle).owner()) revert NotArbiterOwner();
         bytes32 key = keyOf(oracle, jobId);
         Ck memory c = _cur(key);
@@ -447,12 +447,17 @@ contract ReputationKeeper is Ownable, KeeperState {
         // A returning arbiter's classes were cleared at its exit, so it takes them from this
         // registration like a new one (a class named twice counts once)
         uint64[] storage cs = classesOf[key];
+        uint256 tags;
         for (uint256 i = 0; i < classes.length; i++) {
             uint64 cl = classes[i];
             bool dup;
             for (uint256 j = 0; j < cs.length; j++) if (cs[j] == cl) dup = true;
-            if (!dup) cs.push(cl);
+            if (!dup) {
+                tags |= _tag(key, cl) << (TAG_BITS * cs.length);
+                cs.push(cl);
+            }
         }
+        classTags[key] = tags;                        // what a draw's exclusion check reads (_excluded)
         emit ArbiterRegistered(key, oracle, jobId, fee);
         // listed now, unless it starts frozen (head 0): then at its first answer to a call (_answer)
         if (chainHead != bytes32(0)) _list(key, m);
@@ -530,6 +535,7 @@ contract ReputationKeeper is Ownable, KeeperState {
         _write(key, c);
         _unlist(key, m);                              // if an eviction has not taken it out already
         delete classesOf[key];
+        delete classTags[key];
         _leave(reg, key);
         if (refund > 0 && !verdiktaToken.transfer(to, refund)) revert TransferFailed();
         emit ArbiterRemoved(key, refund);
@@ -725,12 +731,28 @@ contract ReputationKeeper is Ownable, KeeperState {
     ///      Its classes are read as they are now, which is as they were at the draw's block B: they
     ///      change only by completeExit and a new registration, a key eligible at B was not exiting,
     ///      unbonding is at least MIN_UNBONDING (2 days) and a draw reads a B at most MAX_DRAW_AGE old.
+    ///
+    ///      One storage read whatever the number of classes: the arbiter's word of class tags
+    ///      (classTags), against the tag of each excluded id, all five lanes at once. `x` is the word
+    ///      with the tag XORed into every lane, so a lane is 0 exactly where the arbiter holds that
+    ///      tag, and (x - TAG_LOW) & ~x & TAG_HIGH is non-zero exactly when some lane of x is 0 (a
+    ///      borrow can only set a wrong bit above a lane that is 0 itself). Reading the class list
+    ///      instead cost a storage read per class for every arbiter visited, which put a Jumbo draw
+    ///      over the per-transaction gas cap when most of the scan was excluded (TODO, next iteration,
+    ///      item 5).
+    ///
+    ///      A tag is 50 bits of a hash, so an arbiter that is in none of the excluded classes is
+    ///      taken for excluded with probability about 2e-14 per draw that visits it (five classes,
+    ///      four excluded ids). It is then left out of that draw and nothing else; an arbiter in an
+    ///      excluded class is always excluded.
     function _excluded(bytes32 key, uint256 ex) internal view returns (bool) {
         if (ex == 0) return false;
-        uint64[] storage cs = classesOf[key];
-        for (uint256 i = 0; i < cs.length; i++) {
-            uint64 cl = cs[i];
-            for (uint256 e = ex; e != 0; e >>= 64) if (uint64(e) == cl) return true;
+        uint256 tags = classTags[key];
+        unchecked {
+            for (uint256 e = ex; e != 0; e >>= 64) {
+                uint256 x = tags ^ (_tag(key, uint64(e)) * TAG_LOW);
+                if ((x - TAG_LOW) & ~x & TAG_HIGH != 0) return true;
+            }
         }
         return false;
     }

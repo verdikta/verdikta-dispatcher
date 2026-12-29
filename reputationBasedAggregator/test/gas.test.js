@@ -195,3 +195,48 @@ describe("gas and cost (300-arbiter pool)", function () {
     }
   });
 });
+
+// The worst draw an exclusion list can cause (TODO, next iteration, item 5): a class of more than
+// maxScan arbiters of which most are also in a class the requester excludes, so the scan runs to
+// maxScan (400) and nearly every arbiter it visits is checked and left out. Exclusion lists are
+// public and anyone may register in any class, so somebody can build this pool against a requester.
+// Before the tag word (KeeperState.classTags) the check read each visited arbiter's class list, and
+// this draw took 17.4M gas: over the cap, so the round could only be cancelled.
+describe("gas: a Jumbo draw whose scan is mostly excluded (420 arbiters of five classes, 360 excluded)", function () {
+  this.timeout(1_800_000);
+  const EXCLUDED = 555n;
+  const MIN_MARGIN = 1_000_000;            // the draw must stay this far under the per-transaction cap
+  let core, arbs, requester, fresh;
+
+  before(async () => {
+    core = await H.deployCore();
+    requester = (await ethers.getSigners())[1];
+    // five classes each: class 1, three of its own and, for 360 of the 420, the excluded class
+    arbs = await H.registerArbiters(core, 420, {
+      classes: (i) => [1, 20_000 + i * 4, 20_001 + i * 4, 20_002 + i * 4, i < 360 ? EXCLUDED : 20_003 + i * 4],
+    });
+    await core.agg.setLimits(50, 3600, 155);
+    // four ids, the one that is held compared last (the check takes the list from its end)
+    await core.agg.connect(requester).setExcludedClasses([EXCLUDED, 601n, 602n, 603n]);
+    fresh = await takeSnapshot();
+  });
+  // each case on a pool no draw has touched: a second draw on the same pool costs about 2M less
+  afterEach(async () => { await fresh.restore(); });
+
+  for (const beacons of [false, true]) {
+    it(`${beacons ? "with" : "without"} beacons: under the cap by ${MIN_MARGIN.toLocaleString()} gas, and no excluded arbiter drawn`, async () => {
+      const drv = new RoundDriver(core, arbs, requester, { beacons, jury: H.jury(50, 38, 27, 17, 900) });
+      const r = await drv.requestOnly();
+      if (beacons) await drv.beaconStage(r); else await mine(1);
+      const rc = await (await core.agg.connect(requester).drawJury(r.aggId, { gasLimit: TX_CAP })).wait();
+      const gas = Number(rc.gasUsed);
+      const out = new Set(arbs.slice(0, 360).map((a) => a.key));
+      const seats = [];
+      for (let i = 0; i < 50; i++) seats.push((await core.agg.getSlot(r.aggId, i)).key);
+      expect(seats.some((k) => out.has(k))).to.equal(false);
+      console.log(`      ${beacons ? "with" : "without"} beacons: ${gas.toLocaleString()} gas, ${(TX_CAP - gas).toLocaleString()} below the cap; ` +
+        `${new Set(seats).size} arbiters in the 50 seats`);
+      expect(gas).to.be.lessThan(TX_CAP - MIN_MARGIN);
+    });
+  }
+});

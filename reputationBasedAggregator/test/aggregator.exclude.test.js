@@ -6,6 +6,7 @@ const { expect } = require("chai");
 const { ethers } = require("hardhat");
 const H = require("./helpers");
 const { RoundDriver } = require("./round");
+const { time } = require("@nomicfoundation/hardhat-network-helpers");
 
 describe("ReputationAggregator: excluded classes", function () {
   this.timeout(600_000);
@@ -94,6 +95,89 @@ describe("ReputationAggregator: excluded classes", function () {
     const none = await drv.requestOnly();
     await drv.draw(none);
     expect((await agg.getRoundInfo(none.aggId)).phase).to.equal(8n);          // PH_FAILED, refunded as any failed draw
+    await agg.connect(requester).setExcludedClasses([]);
+  });
+});
+
+// The exclusion check reads one word of class tags per arbiter (classTags, written at registration):
+// TODO, next iteration, item 5. These hold it to the class lists it stands for.
+describe("ReputationAggregator: excluded classes, the tag word", function () {
+  this.timeout(600_000);
+  const X = 555n, Y = 777n;
+  let core, agg, keeper, requester, all, inX, outside;
+
+  // every arbiter that is not excluded holds a seat when K is at least the pool (a thin pool repeats)
+  const drawn = async (excluded, arbs = all) => {
+    await agg.connect(requester).setExcludedClasses(excluded);
+    const drv = new RoundDriver(core, arbs, requester, { jury: H.jury(20, 19, 4, 3, 900) });
+    const r = await drv.request();
+    await drv.answerAll(r);                               // nobody is left with a call open (a freeze)
+    return new Set(Object.values(r.slots).map((s) => s.arb.key));
+  };
+  const keysOf = (arbs) => new Set(arbs.map((a) => a.key));
+
+  before(async () => {
+    core = await H.deployCore();
+    ({ agg, keeper } = core);
+    requester = (await ethers.getSigners())[1];
+    const filler = (i, j) => 10_000 + i * 10 + j;
+    // five arbiters of five classes each, class X in each of the five positions and class 1 in the next
+    inX = await H.registerArbiters(core, 5, { classes: (i) => {
+      const cs = [0, 1, 2, 3, 4].map((j) => filler(i, j));
+      cs[i] = X; cs[(i + 1) % 5] = 1;
+      return cs;
+    } });
+    // one that names its classes twice: its list is [9, 1, X], so X is its third class
+    const twice = await H.registerArbiters(core, 1, { classes: () => [9, 9, 1, X, X], firstJob: 20 });
+    inX.push(...twice);
+    // outside X: five classes that are none of the excluded ones, a single class, and one in class Y
+    outside = [
+      ...await H.registerArbiters(core, 4, { classes: (i) => [1, ...[1, 2, 3, 4].map((j) => filler(50 + i, j))], firstJob: 30 }),
+      ...await H.registerArbiters(core, 3, { firstJob: 40 }),
+    ];
+    const inY = await H.registerArbiters(core, 1, { classes: () => [filler(90, 0), filler(90, 1), filler(90, 2), Y, 1], firstJob: 50 });
+    all = [...inX, ...outside, ...inY];
+    all.inY = inY[0];
+    await keeper.setSelection(60, 400, 0);
+    await H.installHistory();
+  });
+
+  it("an arbiter is excluded wherever the class stands among its five, and wherever the id stands among the four", async () => {
+    expect(await drawn([])).to.deep.equal(keysOf(all));
+    const rest = keysOf([...outside, all.inY]);
+    // the excluded id in each of the four positions of the requester's list
+    for (let at = 0; at < 4; at++) {
+      const ids = [601n, 602n, 603n, 604n];
+      ids[at] = X;
+      expect(await drawn(ids), `X as id ${at}`).to.deep.equal(rest);
+    }
+    expect(await drawn([X]), "X alone").to.deep.equal(rest);
+    // four ids that nobody holds exclude nobody; two that are held exclude both groups
+    expect(await drawn([601n, 602n, 603n, 604n])).to.deep.equal(keysOf(all));
+    expect(await drawn([Y, X])).to.deep.equal(keysOf(outside));
+  });
+
+  it("a filler class one arbiter holds excludes that arbiter alone", async () => {
+    for (let j = 0; j < 5; j++) {
+      if (j === 0 || j === 1) continue;                   // positions 0 and 1 of the first arbiter hold X and 1
+      const got = await drawn([BigInt(10_000 + j)]);
+      const want = keysOf(all); want.delete(inX[0].key);
+      expect(got, `filler ${j}`).to.deep.equal(want);
+    }
+  });
+
+  it("an arbiter that exits and registers again is judged by its new classes", async () => {
+    const a = all.inY;
+    await keeper.requestExit(a.key);
+    await time.increase(2 * 86_400 + 1);
+    await keeper.completeExit(a.key);
+    await core.token.approve(await keeper.getAddress(), ethers.MaxUint256).catch(() => {});
+    const ch = H.makeChain();
+    await keeper.registerArbiter(a.opAddr, a.jobId, H.FEE, [1, X], ch.head);   // was [.., Y, 1]
+    a.ch = ch;
+    expect(await keeper.keyOf(a.opAddr, a.jobId)).to.equal(a.key);
+    expect(await drawn([Y]), "its old class no longer excludes it").to.deep.equal(keysOf(all));
+    expect(await drawn([X]), "its new class does").to.deep.equal(keysOf(outside));
     await agg.connect(requester).setExcludedClasses([]);
   });
 });

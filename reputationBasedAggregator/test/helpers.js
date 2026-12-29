@@ -64,7 +64,8 @@ async function deployCore({ withAggregator = true } = {}) {
  * `gate` (default on) makes each operator require keeper.isContractApproved(requester), as
  * ArbiterOperator does on mainnet.
  */
-async function registerArbiters(core, n, { cls = 1, nodes, jobsPerOperator = 1, fee = FEE, gate = true } = {}) {
+// `classes(i)`: the i-th arbiter's classes, where one class for all (`cls`) is not enough
+async function registerArbiters(core, n, { cls = 1, classes, nodes, jobsPerOperator = 1, fee = FEE, gate = true, firstJob = 1 } = {}) {
   const signers = await ethers.getSigners();
   nodes = nodes || signers.slice(10, 40);
   const OpF = await ethers.getContractFactory("TestOperator");
@@ -77,9 +78,9 @@ async function registerArbiters(core, n, { cls = 1, nodes, jobsPerOperator = 1, 
       op = await OpF.deploy(await core.link.getAddress(), ownerAddr, node.address);
       if (gate) await op.setGate(await core.keeper.getAddress());   // as ArbiterOperator's keeper list
     }
-    const jobId = ethers.zeroPadValue(ethers.toBeHex(i + 1), 32);
+    const jobId = ethers.zeroPadValue(ethers.toBeHex(i + firstJob), 32);
     const ch = makeChain();
-    await core.keeper.registerArbiter(await op.getAddress(), jobId, fee, [cls], ch.head);
+    await core.keeper.registerArbiter(await op.getAddress(), jobId, fee, classes ? classes(i) : [cls], ch.head);
     const key = await core.keeper.keyOf(await op.getAddress(), jobId);
     arbs.push({ op, opAddr: await op.getAddress(), jobId, key, node, ch });
   }
