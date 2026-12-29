@@ -3,6 +3,8 @@
 Planned work for the reputation-based aggregator contracts. Newest ideas at the
 bottom; check items off as they land.
 
+Work that is not for the next release is in `TODO-LONGTERM.md`.
+
 ---
 
 ## What's left (2026-11-20)
@@ -654,8 +656,9 @@ Changes to make at the next redeployment of the v2 contracts. Nothing here is im
       (`readOnchainStatus`), the counter's evaluation package rebuilt from its terms and
       compared part by part (`utils/wagerPackage.js`), and the creator's other live wagers
       (one Wager ID per pair). (3) `wager.js` reads the site in `answer`, `check` and `status`
-      as well. Owner decision needed: answers only in direct mode, a change to the wager
-      template so its jury reads the chain, or leave wagers to the site. The stake-attestation twin of the keeper is `verdikta-attest keep watch`
+      as well. **Owner, 2026-12-29:** left as it is for the next release (wagers go through
+      the site, and direct mode refuses them). The long-term route is a class of arbiters that
+      read the chain, with a wager template that uses it: `TODO-LONGTERM.md`, item 1. The stake-attestation twin of the keeper is `verdikta-attest keep watch`
       (below).
     - **Stake-attestation hunter tool.** No verb for `expire`, `confirm`, `recoverLeftoverEth`,
       or the aggregator's `closeCommits`, `promote`, `settle` and `withdrawEth`: **added
