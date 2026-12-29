@@ -658,8 +658,8 @@ Changes to make at the next redeployment of the v2 contracts. Nothing here is im
       (one Wager ID per pair). (3) `wager.js` reads the site in `answer`, `check` and `status`
       as well. **Owner, 2026-12-29:** left as it is for the next release (wagers go through
       the site, and direct mode refuses them). The long-term route is a class of arbiters that
-      read the chain, with a wager template that uses it: `TODO-LONGTERM.md`, item 1. The stake-attestation twin of the keeper is `verdikta-attest keep watch`
-      (below).
+      read the chain, with a wager template that uses it: `TODO-LONGTERM.md`, item 1. The
+      stake-attestation twin of the keeper is `verdikta-attest keep watch` (below).
     - **Stake-attestation hunter tool.** No verb for `expire`, `confirm`, `recoverLeftoverEth`,
       or the aggregator's `closeCommits`, `promote`, `settle` and `withdrawEth`: **added
       2026-12-28** as `verdikta-attest keep <verb>` (`tool/src/keep.js`, `test/keep.test.js`):
