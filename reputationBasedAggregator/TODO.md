@@ -7,21 +7,80 @@ Work that is not for the next release is in `TODO-LONGTERM.md`.
 
 ---
 
-## What's left (2026-11-20)
+## What's left (refreshed 2026-12-29)
 
-The v2 contracts on the `beacon` branch implement items 1, 2, 4, 5, 6, 7, 8, 9, 10, 11 and 14.
-Nothing that calls them is ported yet. The numbered items below hold the details; this list is the
-summary.
+**State.** The v2 contracts, both applications, the arbiter software and the tools are in source
+on the `beacon` branches and tested there. An earlier build of v2 runs on Base Sepolia; nothing
+marked "in the source since" below is deployed. The next step that changes what users see is the
+redeployment.
+
+The details are in "Next contract iteration" (items 1 to 18, the working list since 2026-12-15) and
+in the numbered sections 1 to 16 after it (the design history). Work that is not for the next
+release is in `TODO-LONGTERM.md`.
+
+### In the source, waiting for the redeployment
+From "Next contract iteration":
+- Items 1 to 4: the 7,200 s round, the bonus scaled by the jury, M+ and T+.
+- Item 5: the exclusion tag word (a Jumbo draw with excluded classes fits under the gas cap again).
+- Item 6: pause from the node's keys with `ArbiterPaused` and `pauseOf`; in the arbiter, the
+  readiness check (its pause job is written and not installed).
+- Item 7: the reworded guarantee, in the documents.
+- Item 9: `StakeAttestation` takes a new aggregator for new listings (`BountyEscrow` stays as it is,
+  by decision).
+- Item 13: direct mode in the bounty skill, the chain-only keeper, the stake attestation `keep`
+  verbs and `keep watch`. Mutual wagers stay with the site (`TODO-LONGTERM.md`, item 1).
+- Item 15: `version()`, `gasFor(selector)`, `classKeys`, the refund's gas check, and the three
+  next-step views (`nextStep` on the bounty lens, `StakeAttestationGuide`, `RoundGuide`).
+- Item 16: the job deadline that follows the round's timeout.
+- Item 18: an outage stays on record after the arbiter recovers.
+- The thin-pool rule for beacons (2026-12-29): beacons repeat when fewer than the quorum are found.
+
+### Open and buildable now
+- Item 15: one `advance(id)` entry point per application, with an on-chain list of open work.
+- Item 9: the bounty website and scripts for more than one escrow.
+- Item 6, remaining: install the arbiter's pause job once the new keeper is deployed, and run it on
+  a node; decide whether a paused arbiter's seat is skipped in scoring (now: scored as ever).
+
+### Waiting for an owner decision
+- Item 15: pay or remove the unpaid keeper steps (`sealSeed`, `closeCommits`); each option changes
+  the fee formula.
+- Item 8: the stake hand-over from a keeper to its successor (how penalties reach the moved stake).
+- Item 11: the route to a production builder signature (recommendation recorded there).
+- Item 5: the options for more gas margin in the excluded worst case (`maxScan` 300, fewer excluded
+  ids, a two-transaction draw), to look at before deploying.
+- Item 7: whether to change the code instead of the guarantee.
+- The older open decisions further down (bonus capture by a mimic cartel, the aggregate
+  `getEvaluation` reports, -400 for a withholding beacon, the abstain dodge, the beacon flag for
+  Medium and Large).
+
+### At or after the redeployment
+- Item 10: rehearse the fielding runbook (`FIELDING.md`); the testnet redeployment is the rehearsal.
+- Item 12: publish addresses, ABIs and metadata (`scripts/deployment-record.js`).
+- Item 17: retire what serves both contract generations.
+- Item 14: check each documented procedure against the deployed contracts.
+- The round-liveness check below, on the exact code to be deployed, and the review and audit.
+- The "Testnet" and "Measurements" lists below.
+
+### Sizes on 2026-12-29 (runtime bytes; the limit is 24,576)
+| Contract | Bytes | Free |
+|---|---|---|
+| `ReputationAggregator` | 23,138 | 1,438 |
+| `ReputationKeeper` | 22,630 | 1,946 |
+| `ReputationKeeperLens` | 5,110 | 19,466 |
+| `JuryBeacons` | 4,445 | 20,131 |
+
+The sections from here to "Next contract iteration" were written on 2026-11-20 and later. Three
+stale lines were corrected on 2026-12-29; the rest was not rechecked line by line.
 
 ### Contracts: still to build or decide before the v2 deploy
 v2 is a breaking redeploy, so changes to the request or the wire format cost least now.
 - **Item 3, the refund beneficiary (`refundTo`).** The only numbered contract item not built, and
-  optional. It would let BountyEscrow drop the per-submission `EvaluationWallet`. Decide before
-  porting BountyEscrow.
-- **Bytecode budget.** The aggregator has 21 B of headroom under the 24,576 B limit (24,555 B after dd3d188, 2026-11-25). A new bonus rule
-  or another request field may need code moved into a library first.
-- **`setContracts` does not check** that the beacon contract uses the same keeper. `deploy/` deploys
-  them as a pair, so this matters only for a manual swap. A one-line check if bytecode allows.
+  optional (still not built on 2026-12-29). It would let BountyEscrow drop the per-submission
+  `EvaluationWallet`. BountyEscrow has since been ported with the wallet (corrected 2026-12-29).
+- **Bytecode budget.** See the size table above (corrected 2026-12-29: the aggregator has 1,438 B
+  free, not the 21 B this line gave on 2026-11-25).
+- **`setContracts` checks** that the beacon contract uses the same keeper (corrected 2026-12-29:
+  the check is in the source, `InvalidConfig` otherwise).
 - **Review and audit.** The v2 contracts are not audited.
   - The last whole-contract review was the second review (2026-11-19). The clustering review the same
     day covered only `ScoringLib` and its callers.
@@ -461,6 +520,40 @@ Changes to make at the next redeployment of the v2 contracts. Nothing here is im
        changes the scoring rules.
    - Not taken: the owner's key on the server so that the software can pause (that key holds the
      stake, the earnings and the exit).
+   - **In the source since 2026-12-29, not deployed. Contracts** (`test/keeper.pause.test.js`):
+     `setPaused` also takes a call from one of the operator's authorized senders. A node key
+     lifts only a pause a node key set (`Meta.nodePaused`): one the owner set, or took over by
+     pausing again, stays until the owner lifts it, so a stolen node key cannot put back an
+     arbiter its owner stopped. Every call emits `ArbiterPaused(key, paused, by, byNode)`, and
+     the lens has `pauseOf(key)` returning `(paused, since, byNode)`. A stranger still gets
+     `NotArbiterOwner`. Scoring is unchanged: a paused arbiter's seats are scored as ever (the
+     "to decide" above stays open; this is the default I took, not an owner decision). Keeper
+     22,630 B (1,946 left), lens 5,110 B.
+   - **In the arbiter's source since 2026-12-29** (the arbiter repository, `beacon`):
+     - `external-adapter/src/health/readiness.js`: the AI Node answers (`GET /api/health` every
+       30 s, free) and, when `READINESS_CLASSES` names the arbiter's classes, their models answer
+       (the AI Node's new `POST /api/probe`, one small real request per model, every 300 s, and
+       the providers with a model down at every tick). Lost after 3 failures in a row, regained
+       after 3 successes in a row. On by default for the AI Node signal; `READINESS=off`.
+     - While not ready the health handler answers `answer: false`, so the arbiter is frozen
+       60 s after its next call and its seat without a commit is not scored.
+     - Coming back waits for the deadline of every round whose commit ended in an error (three
+       hours at most).
+     - The open point, as I set it for now: not ready when every model of one provider in a
+       registered class is down; one model missing among others stays ready
+       (`READINESS_STRICT=1` for any model). For the owner to confirm.
+     - Nothing a requester sends changes the state: a failed evaluation only brings the next
+       model probe forward. Otherwise a request naming a model nobody has would take arbiters
+       out of selection.
+     - `chainlink-node/pauseJobSpec` and the adapter's pause handler: while not ready the node
+       calls `setPaused(key, true)`, and lifts its own pause when ready. **Not installed, and
+       not run on a node:** it needs the keeper above, so it waits for the redeployment.
+     - Different from the plan above in one point: the node does not send `requestHealthCall`
+       and leave it unanswered. Without the pause job the arbiter leaves selection at its next
+       unanswered call (one more draw); with it, at once.
+     - Not built: recovery that also waits for seats the adapter never saw a request for; a
+       probe that exercises attachments or quotas. Not tested against a live provider or a
+       Chainlink node: unit tests only.
 7. **Make the listing's guarantee on reveals outside the cluster match the code (owner, 2026-12-21).**
    - **Where it came from.** Claim 3 on listing 3 of the stake attestation contract (Base Sepolia).
      The claim was revealed on chain 2026-12-21, judged INVALID, and the INVALID was upheld on

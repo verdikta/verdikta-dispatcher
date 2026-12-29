@@ -85,7 +85,7 @@ These are declared in the libraries. The aggregator's inputs never trigger the g
 |-------|---------|---------|
 | `BadParams()` | `registerArbiter` with an operator that has no code, or `fee == 0`; `setFee` with `fee == 0` | |
 | `BadClasses()` | `registerArbiter` with 0 or more than 5 classes | |
-| `NotArbiterOwner()` | `registerArbiter`, `setPaused`, `setFee`, `topUpStake`, `requestExit` or `completeExit` from neither the keeper's owner nor the operator's `owner()` | |
+| `NotArbiterOwner()` | `registerArbiter`, `setFee`, `topUpStake`, `requestExit` or `completeExit` from neither the keeper's owner nor the operator's `owner()`. `setPaused` from none of those nor an authorized sender of the operator, or from an authorized sender lifting a pause that no node key set | |
 | `AlreadyRegistered()` | `registerArbiter` for a key that is registered, or banned (a banned key is a permanent tombstone) | |
 | `NotRegistered()` | Any per-key call (management, health answers, `requestHealthCall`) for a key that is not registered | Registered keys only |
 | `TransferFailed()` | The VDKA `transferFrom` (stake, top-up) or `transfer` (refund, burn fallback) returned false | Approve the keeper for `stakeRequirement()` VDKA before `registerArbiter` |

@@ -88,7 +88,8 @@ Emits `ArbiterRegistered(key, oracle, jobId, fee)`.
 All of these take the key and may be called by the operator's `owner()` or the keeper's owner (else `NotArbiterOwner()`), for a registered key (else `NotRegistered()`).
 
 ```solidity
-// Pause or resume selection. No event
+// Pause or resume selection. Emits ArbiterPaused. Also callable by the operator's authorized
+// senders (the node's keys): see below
 function setPaused(bytes32 key, bool paused) external
 
 // Change the posted fee (wei of ETH, above 0). No event
@@ -481,7 +482,9 @@ event OutcomeSkippedFrozen(bytes32 indexed key);
 event ContractApproval(address indexed aggregator, bool approved);
 ```
 
-`setPaused`, `setFee` and `topUpStake` emit no event. The [Events Reference](../api/events.md) gives each event's fields and when it fires.
+**Pausing from the node's keys.** `setPaused` also takes a call from one of the operator's authorized senders, the keys the node answers health calls with. Arbiter software that finds it cannot evaluate (its AI provider is unreachable, for example) can so take its arbiter out of selection at once, without the owner's key on the server. A node key lifts only a pause that a node key set. A pause the owner set, or took over by pausing an arbiter a node had paused, stays until the owner lifts it. A stolen node key therefore gains nothing: it could already take the arbiter out by leaving its health calls unanswered, and it cannot put back an arbiter its owner stopped. `pauseOf(key)` returns `(paused, since, byNode)`. A pause ends selection for later requests only: seats the arbiter already holds are scored as ever, and only a freeze spares a seat that did not commit.
+
+`setFee` and `topUpStake` emit no event. The [Events Reference](../api/events.md) gives each event's fields and when it fires.
 
 ## Usage Examples
 

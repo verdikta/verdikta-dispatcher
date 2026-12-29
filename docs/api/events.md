@@ -287,6 +287,14 @@ event ArbiterRemoved(bytes32 indexed key, uint256 refunded);
 
 **When it fires:** On `completeExit`. `refunded` is the stake left after burns, sent in VDKA to the operator's `owner()`.
 
+### ArbiterPaused
+
+```solidity
+event ArbiterPaused(bytes32 indexed key, bool paused, address indexed by, bool byNode);
+```
+
+**When it fires:** On every `setPaused`. `paused` is the state the call left, `by` the caller, and `byNode` whether the pause now in force is one a node key set (and may lift). It marks a deliberate stop; an outage shows as a `HealthCall` with no `HealthAnswered`.
+
 ### ArbiterListed
 
 ```solidity
@@ -375,7 +383,7 @@ event ContractApproval(address indexed aggregator, bool approved);
 
 **When it fires:** On `setApproved`. Approved contracts can select arbiters, pick beacons and report outcomes, and ArbiterOperators that list this keeper accept their requests.
 
-The keeper's `setPaused`, `setFee`, `topUpStake` and owner setters emit no event. Ownership changes emit OpenZeppelin's `OwnershipTransferred`.
+The keeper's `setFee`, `topUpStake` and owner setters emit no event. Ownership changes emit OpenZeppelin's `OwnershipTransferred`.
 
 ## JuryBeacons Events
 

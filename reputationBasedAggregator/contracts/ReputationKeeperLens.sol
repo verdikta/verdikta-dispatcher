@@ -62,6 +62,14 @@ contract ReputationKeeperLens is KeeperOwnerSlot, KeeperState {
             c.callSentAt, c.callAnsweredAt, m.stake, cks[key].length, m.exitAt);
     }
 
+    /// @notice An arbiter's pause: whether it is paused, since when (the last time it was paused, also
+    ///         after the pause was lifted), and whether the pause in force was set by a node key, which
+    ///         a node key may then lift (setPaused).
+    function pauseOf(bytes32 key) external view returns (bool paused, uint40 since, bool byNode) {
+        Meta storage m = metas[key];
+        return (_cur(key).flags & F_PAUSED != 0, m.pausedAt, m.nodePaused);
+    }
+
     /// @notice The arbiter's last three outages, newest first: frozen from `from[i]` until its answer at
     ///         `to[i]` (0, 0 = none). A round whose deadline lies strictly between the two does not
     ///         score a seat of this arbiter that did not commit.

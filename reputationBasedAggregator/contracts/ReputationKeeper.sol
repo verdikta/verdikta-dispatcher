@@ -118,6 +118,10 @@ contract ReputationKeeper is Ownable, KeeperState {
     event ArbiterBanned(bytes32 indexed key, uint256 burned);
     event OutcomeSkippedFrozen(bytes32 indexed key);
     event ExitRequested(bytes32 indexed key, uint256 exitAt);
+    /// @notice setPaused was called: `paused` is the state it left, `by` the caller, `byNode` whether the
+    ///         pause in force is one a node key set (and so may lift). A deliberate stop, as opposed to
+    ///         an outage (a freeze: HealthCall with no HealthAnswered).
+    event ArbiterPaused(bytes32 indexed key, bool paused, address indexed by, bool byNode);
     /// @notice The arbiter joined its class lists (a registration, or the return of an evicted key)
     event ArbiterListed(bytes32 indexed key);
     /// @notice The arbiter left its class lists: evicted after `evictAfter` idle, or by completeExit
@@ -432,6 +436,7 @@ contract ReputationKeeper is Ownable, KeeperState {
         m.cleanFrom = uint40(block.timestamp);
         m.offenses = 0;
         m.exitAt = 0;
+        m.nodePaused = false;
         m.stake = uint96(req);
         m.jobId = jobId;
         _setHead(key, chainHead);
@@ -469,13 +474,36 @@ contract ReputationKeeper is Ownable, KeeperState {
         else lc.push(LenCk(uint32(block.number), uint224(len)));
     }
 
+    /// @notice Take an arbiter out of selection for later requests, or put it back. Paused, it is not
+    ///         drawn; seats it already holds are scored as ever (a pause protects no score: only a
+    ///         freeze does, see OutcomeSkippedFrozen).
+    /// @dev Callers: the arbiter's owner (the operator's owner) and the keeper's owner, for either
+    ///      direction; and the operator's authorized senders (the node's own keys, as for health
+    ///      answers), so that software which finds it cannot evaluate stops at once, without the owner's
+    ///      key on the server. A node key lifts only a pause that a node key set: one the owner set,
+    ///      or took over by pausing again, stays until the owner lifts it. So a stolen node key gains
+    ///      nothing here: it could already take the arbiter out by not answering its health calls, and
+    ///      it cannot put back an arbiter its owner stopped.
     function setPaused(bytes32 key, bool paused) external {
-        Meta storage m = _onlyArbiterOwner(key);
+        Meta storage m = metas[key];
         Ck memory c = _cur(key);
-        if (paused && c.flags & F_PAUSED == 0) m.pausedAt = uint40(block.timestamp);   // eviction counts from here
+        if (c.flags & F_REGISTERED == 0) revert NotRegistered();
+        bool own = msg.sender == owner() || msg.sender == IOracleOwner(m.oracle).owner();
+        if (!own) {
+            bool sender;
+            try IAuthorizedSenders(m.oracle).isAuthorizedSender(msg.sender) returns (bool ok) { sender = ok; } catch {}
+            if (!sender || (!paused && !m.nodePaused)) revert NotArbiterOwner();
+        }
+        bool was = c.flags & F_PAUSED != 0;
+        if (paused && !was) m.pausedAt = uint40(block.timestamp);   // eviction counts from here
+        // whose pause it is: the owner's when the owner sets it (also over a node's); a node's only
+        // when a node paused an arbiter that was not paused
+        if (!paused || own) m.nodePaused = false;
+        else if (!was) m.nodePaused = true;
         c.flags = paused ? (c.flags | F_PAUSED) : (c.flags & ~F_PAUSED);
         _write(key, c);
         if (!paused) _relist(key, m, c);       // an evicted key returns
+        emit ArbiterPaused(key, paused, msg.sender, m.nodePaused);
     }
 
     function setFee(bytes32 key, uint64 fee) external {

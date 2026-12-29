@@ -58,7 +58,7 @@ An arbiter is eligible for a draw if, in its checkpoint as of block B and at the
 | Condition | Flag or field |
 |-----------|---------------|
 | registered | `F_REGISTERED` |
-| not paused by its owner (`setPaused`) | `F_PAUSED` |
+| not paused by its owner or by its node (`setPaused`) | `F_PAUSED` |
 | not banned | `F_BANNED` |
 | not exiting (`requestExit` starts unbonding) | `F_EXITING` |
 | stake at least `stakeRequirement` | `F_UNDERSTAKED` |

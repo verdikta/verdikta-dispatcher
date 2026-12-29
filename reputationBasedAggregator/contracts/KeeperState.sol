@@ -67,6 +67,7 @@ abstract contract KeeperState {
         bool listed;            // in its class lists (see the contract notes; evict, _list)
         uint96 stake;
         uint40 pausedAt;        // when it was last paused (eviction counts from it)
+        bool nodePaused;        // the pause in force was set by a node key, so a node key may lift it (setPaused)
         bytes32 jobId;
     }
 
