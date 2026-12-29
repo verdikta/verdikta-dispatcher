@@ -614,17 +614,30 @@ Changes to make at the next redeployment of the v2 contracts. Nothing here is im
       and against `@verdikta/common` when it is installed; the site learns of the bounty from
       its event sync (a test feeds a directly built package to `fetchEvaluationMetadata`).
       Checked in tests only, with an in-memory and a local stand-in IPFS node: not run against
-      a real pin service or a live network. Still open from this item: direct mode does not
-      check that an arbiter can serve the class (the site's `checkClassCoverage` reads the
-      keeper; not ported), mutual wagers are refused in direct mode, `preflight.js` still
-      needs the site, and the stake-attestation twin of the keeper.
+      a real pin service or a live network. **Added 2026-12-29:** the class coverage check
+      (`classCoverage` in `_direct.js`: the keeper's `eligibleCount(class, maxFee)`; none
+      eligible refuses a direct creation, as the site does; run read-only against the Base
+      Sepolia keeper, which answers it) and `preflight.js` in direct mode (the bounty from the
+      escrow, the package from IPFS, plus `juryProblem` and the coverage check; its glue has
+      no test of its own and has not been run, since no v2 escrow is deployed). Still open
+      from this item: mutual wagers are refused in direct mode; the beacon quorum and
+      operator concentration are not checked there. The stake-attestation twin of the keeper is `verdikta-attest keep watch`
+      (below).
     - **Stake-attestation hunter tool.** No verb for `expire`, `confirm`, `recoverLeftoverEth`,
       or the aggregator's `closeCommits`, `promote`, `settle` and `withdrawEth`: **added
       2026-12-28** as `verdikta-attest keep <verb>` (`tool/src/keep.js`, `test/keep.test.js`):
       `expire`, `confirm`, `recover`, `close-commits`, `promote`, `settle-round` on a claim, and
       `withdraw-rewards`. Each is one call, sent only when its dry run passes; the round's steps
       go to the aggregator the contract names. Tested against the mock aggregator, not on a live
-      network. Fixed 2026-12-23
+      network. **Added 2026-12-28:** `verdikta-attest keep watch` (`tool/src/keepWatch.js`,
+      `test/keepWatch.test.js`), the loop: the site's keeper run by anyone from the chain alone
+      (claims 1..`claimCount`), in the site keeper's order and on its conditions. It finalizes
+      every round, as the site's keeper does: unlike the bounty escrow, a stake-attestation
+      finalize only records the verdict, and an unfinalized claim holds every later claim of its
+      listing, so nothing is left to the hunter there. What protects the hunter is the settle:
+      sent only from `settleableAt`, so an appeal is never waived. It does not replace a stuck
+      transaction at its nonce (the site's keeper does) and does not withdraw its rewards.
+      Tested against the mock aggregator, not on a live network. Fixed 2026-12-23
       (applications `db198bbf`): `claim` sent `drawJury` under the 3,000,000 gas bound for light
       calls, and a 12-seat draw is estimated at 2.76M, 3.47M with the tool's margin, so the tool
       could not draw on a Large or Jumbo listing and the undrawn round's prepay was lost. The draw
