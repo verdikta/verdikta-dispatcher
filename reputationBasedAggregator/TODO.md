@@ -486,11 +486,27 @@ Changes to make at the next redeployment of the v2 contracts. Nothing here is im
      it once the old stakes are released. Check how a raised requirement treats arbiters already
      registered, and whether the installer runs health jobs for two keepers at once.
 9. **Application contracts that take a new aggregator for new bounties and listings (owner,
-   2026-12-22; nothing built).** `BountyEscrow.aggregator` and `StakeAttestation.verdikta` are
-   immutable, so every new aggregator means new application contracts and a split site. To build
-   in the applications repository: the aggregator is fixed per bounty or listing when it is
-   created, and those already open finish on the one they started with. To decide: who may add an
-   aggregator (`BountyEscrow` has no owner today) and what a creator or maker sees of the choice.
+   2026-12-22; `StakeAttestation` built 2026-12-29, `BountyEscrow` left as it is by decision).**
+   `BountyEscrow.aggregator` is immutable, so a new aggregator there means a new `BountyEscrow`
+   beside the old one.
+   - **`StakeAttestation`: built in source (2026-12-29, applications `beacon`; not deployed).**
+     The owner names the aggregator new listings take (`setVerdikta`), in force 2 days later
+     (`VERDIKTA_DELAY`; `VerdiktaSet(current, next, from)` announces it; naming the one in force
+     withdraws a pending change). A listing keeps the aggregator it was listed with for its whole
+     life (`aggregatorOf(listingId)`): claims, re-triggers, disputes, appeals, confirmations and
+     the lens's fee and round views all use it. One `EvaluationWallet` implementation serves every
+     aggregator (a clone is given its aggregator at its start), so `walletCodehash` is unchanged.
+     The site's keeper, the tool's `keep` verbs and `keep watch` send a round's steps to the
+     claim's listing's aggregator; `keep withdraw-rewards --listing <id>` collects a credit left
+     at an older one. Sizes after it: `StakeAttestation` 24,019 bytes (557 free), `ClaimLogic`
+     24,339 (237 free): the setter's body is in `RecordLogic` and the pending-change storage in a
+     namespaced slot with its getters in the lens, for the size limit.
+   - **`BountyEscrow`: kept as it is (owner, 2026-12-29).** Instead the website and the scripts
+     are to support more than one escrow, later. Checked from the source the same day: two
+     `BountyEscrow` deployments on two aggregators can run side by side (no shared state, no
+     owner, each with its own lens and wallet implementation). What the website needs first: ids
+     collide across escrows (each starts at 0), and the site and the skill's `deployments.json`
+     hold one escrow per network.
 10. **A written and rehearsed runbook for fielding new contracts (owner, 2026-12-22).** The order of
     steps for a new aggregator alone (`setApproved` on the keeper and the beacon contract; nothing
     from arbiters; stakes and reputation stay) and for a new keeper (new beacon contract, operators
