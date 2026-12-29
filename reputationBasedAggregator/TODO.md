@@ -643,7 +643,19 @@ Changes to make at the next redeployment of the v2 contracts. Nothing here is im
       read-only against Base Sepolia: quorum 2 with 8 selectable; the operators are reported
       "not checked" there, because the deployed keeper has no `classKeys` (the site reads the
       keeper's logs instead). Still open from this item: mutual wagers are refused in direct
-      mode. The stake-attestation twin of the keeper is `verdikta-attest keep watch`
+      mode. **Looked at 2026-12-29, not built: it is not a port of one check.** (1) The
+      wager rubric itself sends the jury to the site: for an offer (a first bettor's bounty,
+      "Counter bounty: REQUIRED") the evaluator reads `<site>/api/jobs/N?includeRubric=true`
+      at claim time (`shared/mutualWager.js`, criterion `counter_bounty_terms`), so an offer's
+      claim cannot be judged with the site away, whatever the scripts do. Only an answer, whose
+      terms name the counter by number, is judged without the site. (2) The server's check at
+      creation (`utils/wagerGuard.js` `checkWagerCreate`) reads three things the skill would
+      have to rebuild from the chain and IPFS: the counter's on-chain status record
+      (`readOnchainStatus`), the counter's evaluation package rebuilt from its terms and
+      compared part by part (`utils/wagerPackage.js`), and the creator's other live wagers
+      (one Wager ID per pair). (3) `wager.js` reads the site in `answer`, `check` and `status`
+      as well. Owner decision needed: answers only in direct mode, a change to the wager
+      template so its jury reads the chain, or leave wagers to the site. The stake-attestation twin of the keeper is `verdikta-attest keep watch`
       (below).
     - **Stake-attestation hunter tool.** No verb for `expire`, `confirm`, `recoverLeftoverEth`,
       or the aggregator's `closeCommits`, `promote`, `settle` and `withdrawEth`: **added
@@ -731,6 +743,26 @@ Changes to make at the next redeployment of the v2 contracts. Nothing here is im
     - **Stake attestation and the builder** (item 11): the registry of trusted builders, and the
       listing's claimed builder recorded at `list()`.
     - **In the source since 2026-12-29, not deployed:**
+      - **The "next step" view, as a transaction to send** (`action`, the target or the
+        calldata, `value`, `deadline`), in three places, each tested by following it: a stranger
+        sends every call it names as it stands until the work is done, and at every look the
+        named call passes when sent, and when it names a wait none of the keeper's calls passes.
+        - `BountyEscrowLens.nextStep(bountyId, submissionId)`, at the escrow's address: the
+          existing `nextAction` label with its call. Lens 17,306 B; escrow creation code 42,739.
+        - `StakeAttestationGuide.nextStep(claimId)`: a view-only contract of its own (7,458 B),
+          deployed after the contract and given its address, because the lens has no room
+          (above). It names the calls the site's keeper sends (finalize, confirm, settle, expire,
+          drawJury; closeCommits and promote on the listing's aggregator) and never a party's
+          own move. In the deployment script and record; `agents.txt` describes it.
+        - `RoundGuide.nextStep(aggregator, aggId)` here (2,050 B): a bare aggregator round
+          (drawJury, closeCommits, promote, settle, cancelUnsealed). Stateless, one deployment
+          for any aggregator; deployed by `02_keeper.js`, optional in `verify-all.js`.
+        Not given: an earliest time (each answer is what passes now; ask again after a wait) and
+        gas (the applications' `gasFor(selector)`; the aggregator's own calls have no such
+        view). A view reads the newest block and a transaction lands in the next, so a step that
+        waits for a block is named one block after it would first pass. Tested on the mock
+        aggregator for the two applications and on the real contracts for `RoundGuide`; none on
+        a live network.
       - `gasFor(bytes4 selector)` on both application lenses, answered at the escrow's and the
         stake attestation contract's address: `(floor, headroom, cap)`, to be used as
         max(floor, estimate + estimate / 4 + headroom) and never above cap. The figures are the

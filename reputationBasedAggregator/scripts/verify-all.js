@@ -39,6 +39,9 @@ async function plan(deployments, readLens) {
   }
   const beacons = await get("JuryBeacons");
   if (beacons) out.push({ name: "JuryBeacons", address: beacons.address, args: beacons.args || [], fqn: "contracts/JuryBeacons.sol:JuryBeacons" });
+  // optional: a deployment from before the guide has none, and nothing depends on it
+  const guide = await deployments.getOrNull("RoundGuide");
+  if (guide) out.push({ name: "RoundGuide", address: guide.address, args: [], fqn: "contracts/RoundGuide.sol:RoundGuide" });
   return { contracts: out, missing };
 }
 

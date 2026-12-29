@@ -67,6 +67,11 @@ module.exports = async ({ deployments, getNamedAccounts, ethers, network }) => {
   const beacons = await deploy("JuryBeacons", { ...opts, args: [keeper.address], skipIfAlreadyDeployed: true });
   if (beacons.newlyDeployed) await verifyContract(beacons.address, [keeper.address], "contracts/JuryBeacons.sol:JuryBeacons");
 
+  // RoundGuide (nextStep: the call due on a round): view-only and stateless, wired to nothing. One
+  // serves any aggregator, and nothing depends on it.
+  const guide = await deploy("RoundGuide", { ...opts, args: [], skipIfAlreadyDeployed: true });
+  if (guide.newlyDeployed) await verifyContract(guide.address, [], "contracts/RoundGuide.sol:RoundGuide");
+
   const agg = await deployments.getOrNull("ReputationAggregator");
   if (!agg || !ethers.isAddress(agg.address)) throw new Error("Aggregator not deployed yet; run the aggregator tag first.");
 

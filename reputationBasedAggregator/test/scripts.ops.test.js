@@ -608,6 +608,13 @@ describe("v2 operations scripts", function () {
       // every planned contract is one the size test knows as deployable
       for (const c of contracts) expect(() => hre.artifacts.readArtifactSync(c.name)).to.not.throw();
 
+      // the round guide is planned when it was deployed, and is not missed when it was not
+      rec.RoundGuide = { address: "0x" + "a7".repeat(20) };
+      const withGuide = await plan(deployments, async () => lens);
+      expect(withGuide.missing).to.deep.equal([]);
+      expect(withGuide.contracts[6]).to.deep.include({ name: "RoundGuide", address: rec.RoundGuide.address, fqn: "contracts/RoundGuide.sol:RoundGuide" });
+      delete rec.RoundGuide;
+
       delete rec.JuryBeacons;
       const partial = await plan(deployments, async () => lens);
       expect(partial.missing).to.deep.equal(["JuryBeacons"]);
