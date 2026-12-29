@@ -635,9 +635,15 @@ Changes to make at the next redeployment of the v2 contracts. Nothing here is im
       eligible refuses a direct creation, as the site does; run read-only against the Base
       Sepolia keeper, which answers it) and `preflight.js` in direct mode (the bounty from the
       escrow, the package from IPFS, plus `juryProblem` and the coverage check; its glue has
-      no test of its own and has not been run, since no v2 escrow is deployed). Still open
-      from this item: mutual wagers are refused in direct mode; the beacon quorum and
-      operator concentration are not checked there. The stake-attestation twin of the keeper is `verdikta-attest keep watch`
+      no test of its own and has not been run, since no v2 escrow is deployed). **Added 2026-12-29** to
+      `classCoverage`: a beacon bounty's quorum (the beacon contract's `quorum()` against the
+      class's selectable arbiters at any fee) and who operates the eligible arbiters (the
+      keeper's new `classKeys`, item 15, then each operator contract's `owner()`); one operator
+      with half the pool, or arbiters the creator operates, is a warning, as on the site. Run
+      read-only against Base Sepolia: quorum 2 with 8 selectable; the operators are reported
+      "not checked" there, because the deployed keeper has no `classKeys` (the site reads the
+      keeper's logs instead). Still open from this item: mutual wagers are refused in direct
+      mode. The stake-attestation twin of the keeper is `verdikta-attest keep watch`
       (below).
     - **Stake-attestation hunter tool.** No verb for `expire`, `confirm`, `recoverLeftoverEth`,
       or the aggregator's `closeCommits`, `promote`, `settle` and `withdrawEth`: **added
@@ -724,6 +730,25 @@ Changes to make at the next redeployment of the v2 contracts. Nothing here is im
       key in `Listed`.
     - **Stake attestation and the builder** (item 11): the registry of trusted builders, and the
       listing's claimed builder recorded at `list()`.
+    - **In the source since 2026-12-29, not deployed:**
+      - `gasFor(bytes4 selector)` on both application lenses, answered at the escrow's and the
+        stake attestation contract's address: `(floor, headroom, cap)`, to be used as
+        max(floor, estimate + estimate / 4 + headroom) and never above cap. The figures are the
+        ones the site and the tools already use, and tests hold each tool to them: bounty starts
+        6,000,000 / 3,990,000, `closeFailedRound` floor 2,500,000, cap 16,500,000; stake
+        attestation round starts `SUBMISSION_GAS_NEEDED` + 1,750,000 (2,000,000 for a dispute),
+        headroom 10,000, cap 15,000,000 for round starts and `drawJury`, 3,000,000 otherwise.
+        Bounty lens 15,735 B, stake attestation lens 20,624 B; neither main contract changed.
+        The stake attestation contract's constructor deploys its lens, so the lens's 221 added
+        bytes count against the main contract's creation code: 48,727 of 49,152 bytes with its
+        arguments (425 free). That limit, not the lens's own size, is what the next lens
+        addition meets first; the claim test contract was cut to one setter to stay under it.
+        Not covered: the aggregator's own steps (`closeCommits`, `promote`, `settle`), which
+        have no lens to answer for them.
+      - `classKeys(cls, offset, limit)` on the keeper's lens (5,007 B): the arbiters in a class
+        list, by page, holes left out. With `getArbiter` and `isEligible` it answers who can be
+        drawn for a class without reading the keeper's logs; the bounty skill's direct mode
+        uses it for the operator check (item 13).
     - **In the source since 2026-12-28, not deployed:**
       - `version()` on the aggregator, the keeper (through its lens) and the beacons, one value
         for the set (`contracts/Version.sol`, "2.1.0", held equal by `test/version.test.js`); on

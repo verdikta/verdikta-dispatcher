@@ -54,6 +54,31 @@ describe("keeper lens", function () {
     expect(await keeper.approvedContracts(await keeper.owner())).to.equal(true);
   });
 
+  it("classKeys pages the arbiters of a class list: its keys in slot order, holes left out, nothing past the end", async () => {
+    const core = await H.deployCore();
+    const { keeper } = core;
+    const made = await H.registerArbiters(core, 5, { cls: 7 });
+    await H.registerArbiters(core, 2, { cls: 9 });
+    expect(await keeper.classSize(7)).to.equal(5n);
+    const all = [...(await keeper.classKeys(7, 0, 100))];
+    expect(all).to.have.length(5);
+    for (const k of all) expect(await keeper.slotIn(k, 7)).to.be.greaterThan(0n);
+    expect([...all].sort()).to.deep.equal(made.map((m) => m.key).sort(), "the five registered in the class, and no other");
+    // slot order: the key in slot i is the one whose slotIn is i + 1
+    for (let i = 0; i < all.length; i++) expect(await keeper.slotIn(all[i], 7)).to.equal(BigInt(i + 1));
+    // pages join to the whole, and a page at or past the end is empty
+    const paged = [...(await keeper.classKeys(7, 0, 2)), ...(await keeper.classKeys(7, 2, 2)), ...(await keeper.classKeys(7, 4, 2))];
+    expect(paged).to.deep.equal(all);
+    expect(await keeper.classKeys(7, 5, 10)).to.deep.equal([]);
+    expect(await keeper.classKeys(7, 99, 10)).to.deep.equal([]);
+    expect(await keeper.classKeys(7, 0, 0)).to.deep.equal([]);
+    expect(await keeper.classKeys(8, 0, 10)).to.deep.equal([], "a class nobody is in");
+    expect([...(await keeper.classKeys(9, 0, 10))]).to.have.length(2);
+    // every key is a registered arbiter of the class, and the count agrees with eligibleCount at any fee
+    for (const k of all) expect((await keeper.arbiterClasses(k)).map(Number)).to.include(7);
+    expect(await keeper.eligibleCount(7, ethers.MaxUint256)).to.equal(BigInt(all.length));
+  });
+
   it("is never a write path: lensDelegate refuses outside callers, and an unknown selector changes nothing", async () => {
     const { keeper } = await H.deployCore();
     const [, stranger] = await ethers.getSigners();

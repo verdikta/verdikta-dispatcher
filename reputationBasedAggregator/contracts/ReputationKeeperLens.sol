@@ -130,6 +130,25 @@ contract ReputationKeeperLens is KeeperOwnerSlot, KeeperState {
         return (L.slots.length, L.live, L.ghosts);
     }
 
+    /// @notice The arbiters in the class list now, a page of its slots: the keys in slots [offset,
+    ///         offset + limit) of `cls`, holes and ghosts left out, so fewer than `limit` may come
+    ///         back from a page that is not the last. Page until offset reaches classSize(cls). An
+    ///         off-chain view: with getArbiter(key) and isEligible(key, maxFee) it answers who can
+    ///         be drawn for a class without reading the keeper's logs.
+    function classKeys(uint64 cls, uint256 offset, uint256 limit) external view returns (bytes32[] memory keys) {
+        SlotList storage list = lists[cls];
+        uint256 n = list.slots.length;
+        uint256 end = offset >= n ? offset : (limit > n - offset ? n : offset + limit);
+        bool dirty = _dirty(list);
+        keys = new bytes32[](end - offset);
+        uint256 c;
+        for (uint256 i = offset; i < end; i++) {
+            bytes32 k = _slot(list, i, block.number, dirty);
+            if (k != bytes32(0)) keys[c++] = k;
+        }
+        assembly ("memory-safe") { mstore(keys, c) }
+    }
+
     /// @notice The arbiter's slot index in `cls` plus one (0 = not in the list)
     function slotIn(bytes32 key, uint64 cls) external view returns (uint256) {
         return lists[cls].posOf[key];
