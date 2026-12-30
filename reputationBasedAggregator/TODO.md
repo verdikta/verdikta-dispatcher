@@ -7,7 +7,7 @@ Work that is not for the next release is in `TODO-LONGTERM.md`.
 
 ---
 
-## What's left (refreshed 2026-12-29)
+## What's left (refreshed 2026-12-30)
 
 **State.** The v2 contracts, both applications, the arbiter software and the tools are in source
 on the `beacon` branches and tested there. An earlier build of v2 runs on Base Sepolia; nothing
@@ -26,18 +26,22 @@ From "Next contract iteration":
   readiness check (its pause job is written and not installed).
 - Item 7: the reworded guarantee, in the documents.
 - Item 9: `StakeAttestation` takes a new aggregator for new listings (`BountyEscrow` stays as it is,
-  by decision).
+  by decision); the bounty site, its scripts and the skill for more than one escrow (one site per
+  escrow, a contract menu between them).
 - Item 13: direct mode in the bounty skill, the chain-only keeper, the stake attestation `keep`
   verbs and `keep watch`. Mutual wagers stay with the site (`TODO-LONGTERM.md`, item 1).
-- Item 15: `version()`, `gasFor(selector)`, `classKeys`, the refund's gas check, and the three
-  next-step views (`nextStep` on the bounty lens, `StakeAttestationGuide`, `RoundGuide`).
+- Item 15: `version()`, `gasFor(selector)`, `classKeys`, the refund's gas check, the three
+  next-step views (`nextStep` on the bounty lens, `StakeAttestationGuide`, `RoundGuide`), and
+  `advance(id)` with its list of open work, `checkUpkeep` and `performUpkeep` (`BountyUpkeep`,
+  `StakeAttestationUpkeep`; 2026-12-30).
 - Item 16: the job deadline that follows the round's timeout.
 - Item 18: an outage stays on record after the arbiter recovers.
+- The stake attestation Foundry build, ported to v2 on 2026-12-29 (interfaces from the v2 ABIs, the
+  base and the suite on the v2 round; 25 tests pass with forge v1.8.5). Its listing draft still
+  needs a new `baseCommit` once the port is pushed.
 - The thin-pool rule for beacons (2026-12-29): beacons repeat when fewer than the quorum are found.
 
 ### Open and buildable now
-- Item 15: one `advance(id)` entry point per application, with an on-chain list of open work.
-- Item 9: the bounty website and scripts for more than one escrow.
 - Item 6, remaining: install the arbiter's pause job once the new keeper is deployed, and run it on
   a node; decide whether a paused arbiter's seat is skipped in scoring (now: scored as ever).
 
@@ -626,6 +630,41 @@ Changes to make at the next redeployment of the v2 contracts. Nothing here is im
      owner, each with its own lens and wallet implementation). What the website needs first: ids
      collide across escrows (each starts at 0), and the site and the skill's `deployments.json`
      hold one escrow per network.
+   - **More than one `BountyEscrow`: built in source (2026-12-30, applications `beacon`; not
+     deployed).** Decided by the owner the same day: ids are not mixed or
+     renumbered; an advanced menu picks among the escrows.
+     - **One site serves one escrow.** Each escrow has its own server process, data directory,
+       client build and host name (as `ops/test-sites` runs a second deployment), so every id on
+       a site is that escrow's on-chain id and an earlier escrow keeps the code that matches its
+       ABI. No change to the sync, the storage or the keeper.
+     - **The sites name each other.** `BOUNTY_ESCROW_OTHERS_<NETWORK>` on each server:
+       `<address>|<site URL>|<label>|current` entries (`utils/escrowSites.js`; a wrong entry is
+       logged and left out). `GET /api/escrows` (public) serves this escrow and the others;
+       `agents.txt` and `/api/docs` say so. The website's footer shows "Contract (advanced)", a
+       menu that opens the chosen escrow's site; it is absent when no other escrow is listed.
+     - **Retired.** `BOUNTY_ESCROW_RETIRED_<NETWORK>=true` on the earlier escrow's site:
+       `POST /api/jobs/create` answers `409 ESCROW_RETIRED` with `createAt`, the header drops
+       Create Bounty, `/create` points to the current site, and a notice on every page says the
+       site serves an earlier contract. All other routes and the keeper work as before. The
+       contract still accepts `createBounty`.
+     - **Also.** `BOUNTY_ESCROW_DEPLOY_BLOCK_<NETWORK>` (the replay start was one hard-coded
+       block per network). The page shows an error when its server serves another escrow than
+       the client was built for.
+     - **Scripts.** `createBounties`, `createAIBounty`, `submitToBounties` and `claimResults`
+       take `--escrow <address>` (or `BOUNTY_ESCROW`) and, with or without it, stop when the API
+       at `API_URL` serves another escrow (`scripts/_escrowSite.js`). `chain-keeper.js` already
+       took `--escrow`.
+     - **The agents' skill.** `deployments.json` gains `earlier` per network (reviewed address,
+       code hash, API origin; empty now) and `VERDIKTA_ESCROW` chooses a listed one; any other
+       address is refused before anything is read or signed, and an entry of another contract
+       version is left to the skill version made for it.
+     - **Tests.** Server: 26 new, the whole suite passes (1,181). Client: 8 unit and 5 browser
+       tests (menu, navigation, retired site, mismatch). Skill: 7 new, the whole suite passes
+       (200). Not run: two real sites side by side.
+     - **For the operator** (`example-bounty-program/DEVELOPER-GUIDE.md`, "More than one
+       BountyEscrow on a network"): a keeper key per server (one account from two servers
+       collides on its nonce); when the main host name moves to the new escrow, old links such
+       as `/bounty/17` there show the new escrow's bounty 17.
 10. **A written and rehearsed runbook for fielding new contracts (owner, 2026-12-22).** The order of
     steps for a new aggregator alone (`setApproved` on the keeper and the beacon contract; nothing
     from arbiters; stakes and reputation stay) and for a new keeper (new beacon contract, operators
@@ -756,7 +795,8 @@ Changes to make at the next redeployment of the v2 contracts. Nothing here is im
       escrow, the package from IPFS, plus `juryProblem` and the coverage check; its glue has
       no test of its own and has not been run, since no v2 escrow is deployed). **Added 2026-12-29** to
       `classCoverage`: a beacon bounty's quorum (the beacon contract's `quorum()` against the
-      class's selectable arbiters at any fee) and who operates the eligible arbiters (the
+      class's selectable arbiters; corrected 2026-12-29 to count them at the fee ceiling, as
+      `pickBeacons` does, where the site and the skill had counted at any fee) and who operates the eligible arbiters (the
       keeper's new `classKeys`, item 15, then each operator contract's `owner()`); one operator
       with half the pool, or arbiters the creator operates, is a warning, as on the site. Run
       read-only against Base Sepolia: quorum 2 with 8 selectable; the operators are reported
@@ -852,7 +892,8 @@ Changes to make at the next redeployment of the v2 contracts. Nothing here is im
     - **One `advance(id)` entry point** on the escrow (2,584 bytes left) and on stake attestation
       (687 left: a new library), which does whatever is due, the aggregator's steps included. With
       an on-chain list of open work (active bounties; listings with open claims) it gives
-      `checkUpkeep` and `performUpkeep` to any automation network, with no index.
+      `checkUpkeep` and `performUpkeep` to any automation network, with no index. Built 2026-12-30,
+      as a contract beside each application (below).
     - **Honest gas.** Port `ClaimLogic`'s `gasleft` check to `BountyEscrow._refundLeftoverEth`;
       a check before `AggregatorLib.payPool`'s capped call; a named error when the settle inside
       `closeFailedRound` or `_poll` is starved; the gas constants public, or a `gasFor(action)`
@@ -862,6 +903,61 @@ Changes to make at the next redeployment of the v2 contracts. Nothing here is im
       key in `Listed`.
     - **Stake attestation and the builder** (item 11): the registry of trusted builders, and the
       listing's claimed builder recorded at `list()`.
+    - **In the applications' source since 2026-12-30, not deployed: `advance(id)`, the list of
+      open work, `checkUpkeep` and `performUpkeep`.** One contract of its own beside each
+      application, not a function of the escrow or of stake attestation: `BountyUpkeep` (bound
+      to the escrow) and `StakeAttestationUpkeep` (bound to the guide). Neither main contract
+      changed, so their sizes, storage and interfaces are as before.
+      - **Why outside.** No step a keeper sends depends on its sender, except the aggregator's
+        `promote`, which pays it; so a contract that holds no funds, no owner and no role can
+        send them all, and anyone can deploy another. Stake attestation has 557 bytes left, and
+        a list kept inside either contract would add storage writes to every start and
+        settlement of contracts that hold funds.
+      - **`advance`.** It reads the step from the existing view (`nextStep`) and sends it as it
+        stands, to the application or to the round's aggregator, passing its revert on; nothing
+        due reverts `NothingDue(action)` with what the work waits for. `advance(bountyId)` takes
+        the first step due among the bounty's pending submissions, then `closeExpiredBounty`
+        once the deadline has passed with nothing pending; `advanceSubmission` takes one
+        submission. `advance(claimId)` sends the guide's step, and not a confirmation in the
+        last 300 s of its window (the tool's rule). Never sent: a start, a re-run, a creator's
+        approval, or any party's move on a claim.
+      - **The reward.** `promote` credits its caller, which is the upkeep: it withdraws the
+        credit in the same call and pays it to the caller, or to a payee named (`advanceTo`;
+        for a sender that cannot take ETH, such as an automation network's forwarder). A payee
+        that refuses reverts that call only. A withdrawal the aggregator refuses does not stop
+        the step; the credit goes with the next reward. The draw's reward goes to the funder,
+        as before.
+      - **The list** (`OpenWork.sol`, the same file in both applications, held equal by a test).
+        Ids are taken in by sequence (`cursor`) and dropped only when the application says they
+        are finished for good: a claim settled or expired; a bounty awarded or closed with
+        nothing pending. `tidy(take, drop)` does both and anyone may call it, so the list
+        cannot be made to leave work out. It is bookkeeping, not a gate: `checkUpkeep` also
+        looks at the ids not yet taken in, and asks for a tidy once 8 wait or 8 listed ones are
+        finished. `checkData` names the reward's payee and a part of the list; `performUpkeep`
+        looks the step up again and sends only what is due.
+      - **Tests.** Against the mock aggregator: a stranger who sends only `advance`, and a
+        keeper who sends only what `checkUpkeep` names, bring bounties and claims to their end
+        (13 tests for the bounty, 11 for stake attestation). Against the real v2 aggregator,
+        keeper and beacons, for the bounty (`integration/test/upkeep.real.test.js`): three
+        bounties to their end through `performUpkeep` alone, both promote rewards at the payee.
+      - **Gas, measured.** Bounty, against the real contracts: a step through the upkeep costs
+        about 100,000 to 135,000 gas more than the same call sent directly; a 50-seat draw took
+        10.1M through `advance`. Stake attestation, on the mock: 70,000 to 120,000 more, and
+        about 240,000 more for a settle (the guide reads the whole listing). In item 5's worst
+        case (15.4M) the draw should be sent directly.
+      - **Followed:** both deployment scripts and records, stake attestation's
+        `verify-deployment.js`, `agents.txt` (section 11) and its test, the READMEs, the bounty
+        server's `/api/abi` addresses.
+      - **Different from the site's keeper (owner's decision, 2026-12-30: the wait stays out):**
+        `advance` finalizes a result as soon as it is asked, a pass included. The site's keeper
+        leaves a pass to its hunter and waits 300 s before the rest (a soft fail's finalize
+        starts its 2 h re-run window). The chain does not record when a result came, so keeping
+        the wait would have needed a first call that only notes the time.
+      - **Not done.** No run on a live network or with an automation network (those cap the
+        gas of one `performUpkeep`, usually well below a large jury's draw). `chain-keeper.js`
+        and `keep watch` still walk the chain themselves. Stake attestation's upkeep was not
+        run against the real aggregator (it has no such suite). The aggregator's own `settle`
+        of a finished round is not among the steps.
     - **In the source since 2026-12-29, not deployed:**
       - **The "next step" view, as a transaction to send** (`action`, the target or the
         calldata, `value`, `deadline`), in three places, each tested by following it: a stranger
