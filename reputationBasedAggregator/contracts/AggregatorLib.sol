@@ -327,8 +327,8 @@ library AggregatorLib {
     ///      least the closest pair, and the escrow's bonus term, bonusFactor / 10 x K fees, is split over P bonuses), K at most maxJury and
     ///      the keeper's shortlist (a larger K would fill with repeats from a full pool), and a timeout above
     ///      T+, of at least MIN_TIMEOUT and at most maxTimeout.
-    /// @dev The longest round timeout any request may have, whatever the owner's maxTimeout: the keeper's
-    ///      unbonding period (at least 2 days) assumes a round settles within a day of its draw.
+    /// @dev The longest round timeout any request may have, whatever the owner's maxTimeout. The owner's
+    ///      own bound is checked against the keeper's maxRound when it is set (ReputationAggregator._fitsKeeper).
     uint40 internal constant MAX_TIMEOUT = 1 days;
     /// @dev The shortest round timeout any request may have (900 s), whatever T+ is. With a timeout barely
     ///      above T+ (the mean + 2 SD of honest commit latency, 155 s) and M = K, a requester could make a

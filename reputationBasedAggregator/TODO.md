@@ -26,6 +26,8 @@ From "Next contract iteration":
 - Item 6: pause from the node's keys with `ArbiterPaused` and `pauseOf`; in the arbiter, the
   readiness check (its pause job is written and not installed).
 - Item 7: the reworded guarantee, in the documents.
+- Item 8, in place of the hand-over (2026-12-31): unbonding may be as short as one day plus the
+  longest round (`maxRound`, `setMaxRound`), checked when the owner sets either length.
 - Item 9: `StakeAttestation` takes a new aggregator for new listings (`BountyEscrow` stays as it is,
   by decision); the bounty site, its scripts and the skill for more than one escrow (one site per
   escrow, a contract menu between them).
@@ -63,7 +65,6 @@ From "Next contract iteration":
 ### Waiting for an owner decision
 - Item 15: pay or remove the unpaid keeper steps (`sealSeed`, `closeCommits`); each option changes
   the fee formula.
-- Item 8: the stake hand-over from a keeper to its successor (how penalties reach the moved stake).
 - Item 11: the route to a production builder signature (recommendation recorded there).
 - Item 5: the options for more gas margin in the excluded worst case (`maxScan` 300, fewer excluded
   ids, a two-transaction draw), to look at before deploying.
@@ -83,9 +84,9 @@ From "Next contract iteration":
 ### Sizes on 2026-12-31 (runtime bytes; the limit is 24,576)
 | Contract | Bytes | Free |
 |---|---|---|
-| `ReputationAggregator` | 23,287 | 1,289 |
-| `ReputationKeeper` | 22,630 | 1,946 |
-| `ReputationKeeperLens` | 5,110 | 19,466 |
+| `ReputationAggregator` | 23,584 | 992 |
+| `ReputationKeeper` | 22,990 | 1,586 |
+| `ReputationKeeperLens` | 5,259 | 19,317 |
 | `JuryBeacons` | 4,445 | 20,131 |
 
 The sections from here to "Next contract iteration" were written on 2026-11-20 and later. Three
@@ -641,6 +642,31 @@ Changes to make at the next redeployment of the v2 contracts. Nothing here is im
    - **Not checked, and no code change:** open the new keeper with a low `stakeRequirement` and raise
      it once the old stakes are released. Check how a raised requirement treats arbiters already
      registered, and whether the installer runs health jobs for two keepers at once.
+   - **Owner decision 2026-12-31: no hand-over; a shorter unbonding instead, with the limit checked
+     when the owner sets a value** (not per round, and not as fixed constants: the owner is in
+     charge of both lengths). In the source the same day, not deployed:
+     - The rule: unbonding is at least `MAX_DRAW_AGE` (1 day, fixed: an exiting arbiter can still
+       be drawn that long, for requests made before it asked to leave) plus the keeper's new
+       `maxRound` (owner-set, `setMaxRound`, 1 day by default, at least 1 hour). The 2-day constant
+       `MIN_UNBONDING` is gone; the defaults give the same 2 days.
+     - Keeper: `setTiming` refuses an unbonding below it; `setMaxRound` refuses a value unbonding
+       does not cover. Aggregator: `setLimits`, `setRewards` and `setContracts` refuse a
+       `maxTimeout` + 30 s promote grace + `revealWindow` above the keeper's `maxRound`.
+     - With 7,200 s and 120 s the shortest unbonding is 1 day + 7,350 s (26 h 2.5 min). Time to
+       settle after the reveals is margin the owner leaves in `maxRound`.
+     - **The one direction nothing checks:** the keeper cannot see an aggregator's settings, so
+       lowering `maxRound` below what an aggregator already allows is not refused. To shorten:
+       the aggregator's round first, then `maxRound`, then unbonding (README, FIELDING B5).
+     - An exit requested before `maxRound` was raised waits until the raise + 1 day + `maxRound`
+       (a round in flight may be promoted with a longer reveal window); `getArbiter(key).exitAt`
+       shows the later time. Raising unbonding alone holds nobody.
+     - Found on the way: the window for charging a silent beacon (`missedBeacons`) was a day and
+       relied on the 2-day minimum, so that an old stage is never charged to a later registration
+       of the key. It is now `maxRound` after the pick, the same by default.
+     - Sizes: aggregator +297 B (992 free), keeper +360 B (1,586 free), lens +149 B.
+     - Tests: `keeper.rules.test.js`, `aggregator.flow.test.js`, `sec5/chargeWindow.test.js`.
+     - What it does not solve: an arbiter that serves both keepers during a drain still needs
+       two stakes. The low `stakeRequirement` opening above stays the option to check for that.
 9. **Application contracts that take a new aggregator for new bounties and listings (owner,
    2026-12-22; `StakeAttestation` built 2026-12-29, `BountyEscrow` left as it is by decision).**
    `BountyEscrow.aggregator` is immutable, so a new aggregator there means a new `BountyEscrow`

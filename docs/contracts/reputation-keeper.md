@@ -13,7 +13,7 @@ The ReputationKeeper is the registry and reputation system for Verdikta arbiters
 The ReputationKeeper serves the network by:
 
 - **Registry**: each arbiter is an `(operator, jobId)` pair, registered in 1 to 5 classes
-- **Stake and unbonding**: 100 VDKA to register; the stake comes back after an exit and an unbonding period of at least 2 days
+- **Stake and unbonding**: 100 VDKA to register; the stake comes back after an exit and an unbonding period of 2 days by default (at least one day plus `maxRound`)
 - **Two scores**: quality and timeliness, integers from 0 to 1,000, both starting at 500
 - **Liveness**: health calls answered with the next value of the arbiter's hash chain; an arbiter that misses one is frozen until it answers (items 6 and 7)
 - **Selection**: a reputation- and fee-weighted draw of a jury, reproducible from a seed and the state as of the request block (item 9)
@@ -107,7 +107,7 @@ function completeExit(bytes32 key) external
 
 **Exit.**
 
-- `requestExit` sets `exitAt = now + unbondingPeriod()` (2 days by default, never below `MIN_UNBONDING`, 2 days) and emits `ExitRequested(key, exitAt)`.
+- `requestExit` sets `exitAt = now + unbondingPeriod()` (2 days by default, never below `MAX_DRAW_AGE + maxRound()`) and emits `ExitRequested(key, exitAt)`.
 - `completeExit` reverts with:
     - `StillBonded()` if no exit was requested or `exitAt` has not passed;
     - `Blocked()` while the arbiter is blocked.
@@ -225,7 +225,7 @@ Both revert with `NotApproved()` for a caller that `setApproved` has not approve
 
 `pickBeacons` uses the same walk and the same eligibility rules, including the fee test against the round's ceiling `maxFee` (the aggregator passes `min(maxFee, maxOracleFee)`), and returns up to `count` keys, each sent a health call. Keys priced above the ceiling are never jurors, so without the fee test a swarm of them could take beacon seats at no juror risk and void rounds by withholding (round-2 economics review). The pick is recorded for `missedBeacons`.
 
-`missedBeacons` is how JuryBeacons charges silent beacons (`chargeSilent`). It accepts only a pick that the caller itself made (recorded by `pickBeacons` as `keccak256(caller, keys, atBlock, time picked)`), once, after `deadline` and at most `MAX_DRAW_AGE` (1 day) after the pick, and only if `deadline` is at least `callDeadline` after the pick. The day bound keeps an old stage off a later registration of the same key: a picked key was not exiting at B and the pick is at most a day after B, so it cannot complete an exit (2 days at least) and register again before the window closes. The keeper reads the reveals itself (`revealAfter(key, atBlock + 1)`): each key with no reveal at or before `deadline` gets the no-commit outcome (−400 timeliness, a block if that reaches 0), even if it is frozen by then. So a ROLE_SELECT holder can only charge beacons that it picked and that did not answer, and needs no ROLE_SCORE. Otherwise it reverts with `BadParams()`.
+`missedBeacons` is how JuryBeacons charges silent beacons (`chargeSilent`). It accepts only a pick that the caller itself made (recorded by `pickBeacons` as `keccak256(caller, keys, atBlock, time picked)`), once, after `deadline` and at most `maxRound` (1 day by default) after the pick, and only if `deadline` is at least `callDeadline` after the pick. The bound keeps an old stage off a later registration of the same key: a picked key was not exiting at B and the pick is at most a day after B, so it cannot complete an exit (a day plus `maxRound` at least) and register again before the window closes. The keeper reads the reveals itself (`revealAfter(key, atBlock + 1)`): each key with no reveal at or before `deadline` gets the no-commit outcome (−400 timeliness, a block if that reaches 0), even if it is frozen by then. So a ROLE_SELECT holder can only charge beacons that it picked and that did not answer, and needs no ROLE_SCORE. Otherwise it reverts with `BadParams()`.
 
 ### The arbiter pool draw
 
@@ -269,7 +269,7 @@ address is `keeper.lens()`, fixed at deployment with no setter.
 - **Cost:** a contract calling a lens function pays about 4,900 gas more than for a keeper function (two
   extra calls). Off-chain reads cost nothing.
 - **Constants:** the lens also serves the keeper's fixed values as getters: the outcome codes (`T_...`,
-  `Q_...`, `C_COMMITTED`), the role numbers (`ROLE_GATE`, `ROLE_SELECT`, `ROLE_SCORE`), `MIN_UNBONDING`,
+  `Q_...`, `C_COMMITTED`), the role numbers (`ROLE_GATE`, `ROLE_SELECT`, `ROLE_SCORE`), `MIN_MAX_ROUND`,
   `MAX_DRAW_AGE`, `MIN_EVICT_AFTER` and `DEAD`.
 - **Why:** contract size (EIP-170). The lens's code is code the keeper does not carry.
 
@@ -334,8 +334,17 @@ function setApproved(address aggregator, bool ok) external onlyOwner
 function setPoints(Points calldata p) external onlyOwner
 
 // Block duration (s), decay period (s, not 0), health-call deadline (s), unbonding (s, at least
-// MIN_UNBONDING); else BadParams(). The unbonding period applies to exits requested afterwards
+// MAX_DRAW_AGE + maxRound); else BadParams(). The unbonding period applies to exits requested afterwards
 function setTiming(uint40 lock, uint40 decay, uint40 deadline, uint40 unbonding) external onlyOwner
+
+// The longest round unbonding covers, from a round's draw to its settlement (s): at least
+// MIN_MAX_ROUND (1 hour), and unbondingPeriod must already be at least MAX_DRAW_AGE + round; else
+// BadParams(). An aggregator's setLimits, setRewards and setContracts refuse a maxTimeout + 30 s +
+// revealWindow above it. The keeper cannot see an aggregator's settings: before lowering it, lower
+// them on every aggregator that uses this keeper. After a raise, an exit requested earlier waits
+// until the raise + MAX_DRAW_AGE + round (getArbiter(key).exitAt shows it). A silent beacon is
+// charged within this time of its pick (missedBeacons)
+function setMaxRound(uint40 round) external onlyOwner
 
 // Offenses to a ban (1..16), burn per block (VDKA wei, doubled per earlier offense), burn the
 // whole stake on a ban; else BadParams()
@@ -388,7 +397,7 @@ function compactRegistry(uint256 budget) external
 - **A draw still reads the list as of its request block B.** Three rules make that hold (no draw
   reads a B older than `MAX_DRAW_AGE`, one day):
     - an arbiter *leaves* a list only when it has been ineligible at every block a draw can still
-      read: by `completeExit` (exiting for at least 2 days) or by `evict` (idle for `evictAfter`,
+      read: by `completeExit` (exiting for the unbonding period, more than a day) or by `evict` (idle for `evictAfter`,
       which is why it cannot be set below a day plus an hour);
     - an arbiter *joins* (a registration, or a return) into a hole or at the end. It was
       ineligible at every block before it joined, so nothing needs remembering;
@@ -648,8 +657,9 @@ Scores are capped at `cap` (1,000). The −20 for a seat that never committed in
 | `lockDuration` | 24 hours | First block; doubles per offense | `setTiming` |
 | `decayPeriod` | 90 days | Clean time that forgives one offense | `setTiming` |
 | `callDeadline` | 60 s | Time to answer a health call before freezing | `setTiming` |
-| `unbondingPeriod` | 2 days | From `requestExit` to `completeExit` | `setTiming` (at least `MIN_UNBONDING`) |
-| `MIN_UNBONDING` | 2 days | Constant | |
+| `unbondingPeriod` | 2 days | From `requestExit` to `completeExit` | `setTiming` (at least `MAX_DRAW_AGE + maxRound`) |
+| `maxRound` | 1 day | The longest round, draw to settlement, that unbonding covers | `setMaxRound` (at least `MIN_MAX_ROUND`; unbonding must cover it) |
+| `MIN_MAX_ROUND` | 1 hour | Constant | |
 | `MAX_DRAW_AGE` | 1 day | Constant: oldest request block a selection may read | |
 | `maxOffenses` | 3 | The block that bans | `setPenalties` |
 | `burnPerBlock` | 0 | VDKA wei burned per block, doubled per earlier offense | `setPenalties` |

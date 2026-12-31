@@ -268,7 +268,7 @@ Arbiter operators stake Wrapped Verdikta (VDKA) in the v2 ReputationKeeper to re
 | `stakeRequirement` | 100 VDKA (`100e18`) | `setStakeRequirement(uint256)` | Pulled at registration. An arbiter whose stake is below it is not eligible (flag `F_UNDERSTAKED`); a new requirement applies to an arbiter at its next stake change |
 | `burnPerBlock` | 0 | `setPenalties(maxOffenses, burnPerBlock, burnOnBan)` | VDKA burned on each block, doubled per earlier offense |
 | `burnOnBan` | off | `setPenalties(...)` | Burn the whole remaining stake on a ban |
-| `unbondingPeriod` | 2 days | `setTiming(lock, decay, callDeadline, unbonding)` | Delay between `requestExit` and `completeExit`; never below `MIN_UNBONDING` (2 days) |
+| `unbondingPeriod` | 2 days | `setTiming(lock, decay, callDeadline, unbonding)` | Delay between `requestExit` and `completeExit`; never below one day plus `maxRound` (`setMaxRound`, 1 day by default) |
 
 ### Staking Flow
 

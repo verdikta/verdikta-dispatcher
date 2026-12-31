@@ -55,7 +55,7 @@ comparing the two ABIs and the code that calls them.
   - **A head of 0 is allowed** (registration from a browser, which cannot hold the chain). The arbiter
     starts frozen in re-sync (flag 64, with a call pending), and its node's health job sets its chain as
     below.
-  - `requestExit` + `completeExit` (after the unbonding period: 2 days by default, never less)
+  - `requestExit` + `completeExit` (after the unbonding period: 2 days by default, never less than one day plus the keeper's `maxRound`)
     replace `deregisterOracle`. Either the operator owner or the keeper owner may run both, also for
     a frozen arbiter. `setPaused` replaces `setOracleActive`.
   - A returning arbiter registers its classes again: exiting frees its slots. It starts anew, with

@@ -53,10 +53,10 @@ The request first settles due rounds. A revert in the request undoes that too.
 
 | Error | Trigger | Meaning |
 |-------|---------|---------|
-| `InvalidConfig()` | `setLimits` with `maxJury_ == 0`, `tPlus_ == 0`, `maxTimeout_ <= tPlus_` or `maxTimeout_ < 300` | A `maxTimeout_` above one day is accepted, but `checkJury` caps every request's timeout at one day, so no request can use more |
+| `InvalidConfig()` | `setLimits` with `maxJury_ == 0`, `tPlus_ == 0`, `maxTimeout_ <= tPlus_`, `maxTimeout_ < 300`, or `maxTimeout_` + 30 s + `revealWindow` above the keeper's `maxRound()` | A `maxTimeout_` above one day is accepted when the keeper covers it, but `checkJury` caps every request's timeout at one day, so no request can use more |
 | `InvalidConfig()` | `setParams` with `bonusFactor_ > 200` (tenths), `dispatchGas_` outside 100,000..2,000,000, or `spreadFloor_ > 1e12` (the reveal cap) | `settlePerReq` and `maxOracleFee_` are not checked; `settlePerReq = 0` turns settlement by requests off |
-| `InvalidConfig()` | `setRewards` with `revealWindow_ == 0` | |
-| `InvalidConfig()` | `setContracts` with a zero keeper | A zero beacon address is allowed and turns beacons off |
+| `InvalidConfig()` | `setRewards` with `revealWindow_ == 0`, above `MAX_REVEAL_WINDOW`, or `maxTimeout` + 30 s + `revealWindow_` above the keeper's `maxRound()` | |
+| `InvalidConfig()` | `setContracts` with a zero keeper, or a keeper whose `maxRound()` is below `maxTimeout` + 30 s + `revealWindow` | A zero beacon address is allowed and turns beacons off |
 | `OwnableUnauthorizedAccount(address)` | An owner-only function from another address | Inherited from OpenZeppelin `Ownable` |
 | `OwnableInvalidOwner(address)` | `transferOwnership(address(0))` | Inherited from OpenZeppelin `Ownable` |
 | `ExpectedPause()` | `unpause()` while not paused | Inherited from OpenZeppelin `Pausable`. `pause()` while paused gives `EnforcedPause()` |
@@ -106,7 +106,7 @@ These are declared in the libraries. The aggregator's inputs never trigger the g
 | Error | Trigger | Meaning |
 |-------|---------|---------|
 | `NotApproved()` | `selectArbiters`, `pickBeacons` or `applyOutcomes` from a contract that `setApproved` has not approved | |
-| `BadParams()` | `selectArbiters` with `alpha > 1000`, `count == 0`, `estimatedBaseCost >= maxFee` or a scaling factor below 1; `applyOutcomes` with arrays of different lengths; `missedBeacons` (`JuryBeacons.chargeSilent`) for a pick the caller did not make or already charged, before the deadline or more than a day (`MAX_DRAW_AGE`) after the pick, or with a stage shorter than `callDeadline` | |
+| `BadParams()` | `selectArbiters` with `alpha > 1000`, `count == 0`, `estimatedBaseCost >= maxFee` or a scaling factor below 1; `applyOutcomes` with arrays of different lengths; `missedBeacons` (`JuryBeacons.chargeSilent`) for a pick the caller did not make or already charged, before the deadline or more than `maxRound` (a day by default) after the pick, or with a stage shorter than `callDeadline` | |
 | `FutureBlock()` | `selectArbiters` or `pickBeacons` with `atBlock >= block.number` | Selection reads only past state |
 | `StaleBlock()` | `selectArbiters` or `pickBeacons` with `atTime` more than `MAX_DRAW_AGE` (1 day) ago | |
 | `NoEligibleArbiters()` | `selectArbiters` when the class list is empty as of `atBlock`, or the walk finds no eligible arbiter | Only at zero: with fewer than K, the jury repeats arbiters. The aggregator catches it and fails the round with a refund |
@@ -115,7 +115,7 @@ These are declared in the libraries. The aggregator's inputs never trigger the g
 
 | Error | Trigger |
 |-------|---------|
-| `BadParams()` | `setPoints` with `cap == 0`, `start == 0` or `start > cap`; `setTiming` with `decay == 0` or `unbonding < MIN_UNBONDING` (2 days); `setPenalties` with `_maxOffenses` 0 or above 16; `setSelection` with `_shortlist == 0` or `_maxScan < _shortlist` |
+| `BadParams()` | `setPoints` with `cap == 0`, `start == 0` or `start > cap`; `setTiming` with `decay == 0` or `unbonding < MAX_DRAW_AGE + maxRound`; `setMaxRound` below 1 hour or above what unbonding covers; `setPenalties` with `_maxOffenses` 0 or above 16; `setSelection` with `_shortlist == 0` or `_maxScan < _shortlist` |
 | `OwnableUnauthorizedAccount(address)` | An owner-only function from another address |
 | `OwnableInvalidOwner(address)` | `transferOwnership(address(0))` |
 

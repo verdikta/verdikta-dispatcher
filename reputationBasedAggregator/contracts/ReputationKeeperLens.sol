@@ -33,7 +33,7 @@ contract ReputationKeeperLens is KeeperOwnerSlot, KeeperState {
     uint8 public constant ROLE_GATE = K_ROLE_GATE;
     uint8 public constant ROLE_SELECT = K_ROLE_SELECT;
     uint8 public constant ROLE_SCORE = K_ROLE_SCORE;
-    uint40 public constant MIN_UNBONDING = K_MIN_UNBONDING;
+    uint40 public constant MIN_MAX_ROUND = K_MIN_MAX_ROUND;
     uint40 public constant MAX_DRAW_AGE = K_MAX_DRAW_AGE;
     uint40 public constant MIN_EVICT_AFTER = K_MIN_EVICT_AFTER;
     address public constant DEAD = K_DEAD;
@@ -58,8 +58,12 @@ contract ReputationKeeperLens is KeeperOwnerSlot, KeeperState {
     function getArbiter(bytes32 key) external view returns (ArbiterView memory v) {
         Ck memory c = _cur(key);
         Meta storage m = metas[key];
+        // an exit requested before maxRound was raised waits as one requested at the raise (completeExit)
+        uint256 exitAt = m.exitAt;
+        uint256 held = uint256(maxRoundRaisedAt) + K_MAX_DRAW_AGE + maxRound;
+        if (exitAt != 0 && maxRoundRaisedAt != 0 && held > exitAt) exitAt = held;
         v = ArbiterView(m.oracle, c.quality, c.timeliness, m.offenses, c.flags, c.blockedUntil, c.fee,
-            c.callSentAt, c.callAnsweredAt, m.stake, cks[key].length, m.exitAt);
+            c.callSentAt, c.callAnsweredAt, m.stake, cks[key].length, exitAt);
     }
 
     /// @notice An arbiter's pause: whether it is paused, since when (the last time it was paused, also

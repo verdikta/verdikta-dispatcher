@@ -44,7 +44,7 @@ interface IBurnableToken { function burn(uint256 amount) external; }
  *         answer the as-of-B one while the list changes under it (no draw reads a B older than
  *         MAX_DRAW_AGE, 1 day: the aggregator stops draws then, and selection refuses an older B):
  *           - a key LEAVES a list only when it has been ineligible for every readable B: by
- *             completeExit (exiting for `unbondingPeriod` >= 2 days) or by evict (paused, frozen,
+ *             completeExit (exiting for `unbondingPeriod` > MAX_DRAW_AGE) or by evict (paused, frozen,
  *             banned or exit-ready for `evictAfter` > MAX_DRAW_AGE). So its slot may read as the key
  *             or as a hole: the same draw either way;
  *           - a key JOINS (a registration, or the return of an evicted key when it unpauses or
@@ -83,7 +83,7 @@ contract ReputationKeeper is Ownable, KeeperState {
     uint8 internal constant ROLE_GATE = K_ROLE_GATE;
     uint8 internal constant ROLE_SELECT = K_ROLE_SELECT;
     uint8 internal constant ROLE_SCORE = K_ROLE_SCORE;
-    uint40 internal constant MIN_UNBONDING = K_MIN_UNBONDING;
+    uint40 internal constant MIN_MAX_ROUND = K_MIN_MAX_ROUND;
     uint40 internal constant MAX_DRAW_AGE = K_MAX_DRAW_AGE;
     uint40 internal constant MIN_EVICT_AFTER = K_MIN_EVICT_AFTER;
     address internal constant DEAD = K_DEAD;
@@ -548,12 +548,15 @@ contract ReputationKeeper is Ownable, KeeperState {
     ///         of its classes for the next registration (see the contract notes). The operator owner or
     ///         the keeper owner can do it, also for a frozen arbiter: a freeze exists to get a broken
     ///         arbiter fixed or removed. An outstanding call is dropped, which cannot matter: unbonding is
-    ///         at least MIN_UNBONDING (2 days), and every round or beacon stage that could have called
-    ///         the arbiter read a B from before its requestExit, so it ended long before.
+    ///         at least MAX_DRAW_AGE + maxRound, and every round or beacon stage that could have called
+    ///         the arbiter read a B from before its requestExit, so it ended before. An exit requested
+    ///         before maxRound was raised waits as one requested at the raise would (a round in flight
+    ///         may be promoted with a longer reveal window).
     function completeExit(bytes32 key) external {
         Meta storage m = _onlyArbiterOwner(key);
         Ck memory c = _cur(key);
-        if (c.flags & F_EXITING == 0 || block.timestamp < m.exitAt) revert StillBonded();
+        if (c.flags & F_EXITING == 0 || block.timestamp < m.exitAt
+            || block.timestamp < uint256(maxRoundRaisedAt) + MAX_DRAW_AGE + maxRound) revert StillBonded();
         if (c.blockedUntil > block.timestamp) revert Blocked();
         if (reg.posOf[key] == 0) revert NotRegistered();   // a banned key's tombstone has exited already
         uint256 refund = m.stake;
@@ -758,7 +761,7 @@ contract ReputationKeeper is Ownable, KeeperState {
     /// @dev Whether `key` is registered in one of the classes packed in `ex` (SelectParams.excluded).
     ///      Its classes are read as they are now, which is as they were at the draw's block B: they
     ///      change only by completeExit and a new registration, a key eligible at B was not exiting,
-    ///      unbonding is at least MIN_UNBONDING (2 days) and a draw reads a B at most MAX_DRAW_AGE old.
+    ///      unbonding is longer than MAX_DRAW_AGE and a draw reads a B at most MAX_DRAW_AGE old.
     ///
     ///      One storage read whatever the number of classes: the arbiter's word of class tags
     ///      (classTags), against the tag of each excluded id, all five lanes at once. `x` is the word
@@ -920,10 +923,10 @@ contract ReputationKeeper is Ownable, KeeperState {
      *         Unlike a juror's miss it is charged even if the beacon is frozen by then: a beacon was live
      *         at B, and withholding means not answering, which freezes. Once per pick; `deadline` must
      *         have passed and give at least the call deadline D, so a caller cannot charge an honest
-     *         beacon for an impossibly short stage. And at most MAX_DRAW_AGE after the pick: a picked key
+     *         beacon for an impossibly short stage. And at most maxRound after the pick: a picked key
      *         was not exiting at B and the pick is at most MAX_DRAW_AGE after B, so the key cannot complete
-     *         an exit (unbonding is at least 2 days) and register again as a fresh arbiter before then: an
-     *         old stage is never charged to a later registration.
+     *         an exit (unbonding is at least MAX_DRAW_AGE + maxRound) and register again as a fresh
+     *         arbiter before then: an old stage is never charged to a later registration.
      */
     function missedBeacons(bytes32[] calldata keys, uint256 atBlock, uint256 pickedAt, uint256 deadline)
         external
@@ -931,7 +934,7 @@ contract ReputationKeeper is Ownable, KeeperState {
     {
         bytes32 h = keccak256(abi.encode(msg.sender, keys, atBlock, pickedAt));
         if (beaconPicks[h] == 0 || deadline < pickedAt + callDeadline || deadline >= block.timestamp
-            || block.timestamp > pickedAt + MAX_DRAW_AGE) revert BadParams();
+            || block.timestamp > pickedAt + maxRound) revert BadParams();
         beaconPicks[h]--;
         uint256 burnTotal;
         for (uint256 i = 0; i < keys.length; i++) {
@@ -1160,13 +1163,25 @@ contract ReputationKeeper is Ownable, KeeperState {
         points = p;
     }
 
-    /// @dev `unbonding` applies to exits requested from now on, and must be at least MIN_UNBONDING
+    /// @dev `unbonding` applies to exits requested from now on, and must be at least MAX_DRAW_AGE +
+    ///      maxRound: to shorten it below that, lower maxRound first
     function setTiming(uint40 lock, uint40 decay, uint40 deadline, uint40 unbonding) external onlyOwner {
-        if (decay == 0 || unbonding < MIN_UNBONDING) revert BadParams();
+        if (decay == 0 || unbonding < MAX_DRAW_AGE + maxRound) revert BadParams();
         lockDuration = lock;
         decayPeriod = decay;
         callDeadline = deadline;
         unbondingPeriod = unbonding;
+    }
+
+    /// @notice The longest round unbonding covers (see maxRound): at least MIN_MAX_ROUND, and unbonding
+    ///         must cover MAX_DRAW_AGE plus it already, so raise unbonding first. An aggregator checks
+    ///         its own round length against it when ITS owner sets that (setLimits, setRewards,
+    ///         setContracts); the keeper cannot see an aggregator's settings, so before lowering it
+    ///         here, lower them on every aggregator that uses this keeper.
+    function setMaxRound(uint40 round) external onlyOwner {
+        if (round < MIN_MAX_ROUND || unbondingPeriod < MAX_DRAW_AGE + round) revert BadParams();
+        if (round > maxRound) maxRoundRaisedAt = uint40(block.timestamp);
+        maxRound = round;
     }
 
     function setPenalties(uint8 _maxOffenses, uint96 _burnPerBlock, bool _burnOnBan) external onlyOwner {

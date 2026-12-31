@@ -39,7 +39,7 @@ network (`./test.sh`). `deploy.sh` runs the same three tags against `NET` (defau
 
 Tests:
 - `size.test.js`: EIP-170 / 3860 limits.
-- `keeper.rules.test.js`: Tables 1 and 2, decay, burns, unbonding (the 2-day floor), re-registration,
+- `keeper.rules.test.js`: Tables 1 and 2, decay, burns, unbonding (its floor of a day plus `maxRound`), re-registration,
   dense lists (a draw at B unchanged by later exits, moves and joins; the 1-day age limit), freeze,
   same-second calls, chain rotation, selection (including a back-to-back cartel block against the
   random-sample tails, and a walk that must reach every entry), the operator gate.
@@ -121,10 +121,20 @@ timeout), so one deployment serves every class. Local networks get a `MockLinkTo
   registered with head 0 is listed at its first answer. `classStats(cls)`, `isListed(key)`,
   `slotIn(key, cls)` show the state; `scripts/tidy-classes.js` is the runbook's check. Details and
   what it does not stop: `docs/contracts/reputation-keeper.md`, "Dense lists and eviction".
-- **Unbonding is 2 days by default, owner-set (`setTiming`), never below 2 days.** A day covers the
-  latest draw that can read a B from before the exit, and a day covers that round finishing and
-  settling, so its penalties land before the stake is refunded. A new period applies to exits
-  requested afterwards.
+- **Unbonding is 2 days by default, owner-set (`setTiming`), never below one day plus the longest
+  round (`maxRound`, 1 day by default, `setMaxRound`).** A day covers the latest draw that can read a
+  B from before the exit, and `maxRound` covers that round finishing and settling, so its penalties
+  land before the stake is refunded. The rule is checked when the owner sets a value, not per round:
+  `setTiming` refuses an unbonding below `MAX_DRAW_AGE + maxRound`, `setMaxRound` refuses a value
+  unbonding does not cover (and one under an hour), and the aggregator's `setLimits`, `setRewards`
+  and `setContracts` refuse a `maxTimeout` + 30 s + `revealWindow` above the keeper's `maxRound`.
+  To shorten: the aggregator's round first, then `maxRound`, then unbonding. To lengthen: the
+  reverse. The keeper cannot see an aggregator's settings, so the first step of shortening is the
+  owner's to keep. With a 7,200 s timeout and a 120 s reveal window the shortest unbonding is 1 day
+  + 7,350 s; leave time to settle on top. A new period applies to exits requested afterwards; an
+  exit requested before `maxRound` was raised waits as one requested at the raise would
+  (`getArbiter(key).exitAt` shows the later time). A silent beacon is charged within `maxRound` of
+  its pick.
 - **No draw more than a day after the request.** `drawJury` reverts with `DrawExpired`, and the round
   can only be cancelled to the arbiter pool (`cancelUnsealed`). Selection also refuses a request block
   more than a day old (`StaleBlock`). Slot reuse and the unbonding floor rely on this bound.
@@ -185,8 +195,8 @@ timeout), so one deployment serves every class. Local networks get a `MockLinkTo
 - **The jury is the request's** (`requestAIEvaluationWithApproval(…, withBeacons, jury)`, with
   `jury = (K, M, N, P, timeout)`; `getJury(aggId)` reads it back). The owner bounds it with
   `setLimits(maxJury, maxTimeout, tPlus)` and `setTPlusDivisor(divisor)`; `checkJury` also caps every timeout at one day
-  (`AggregatorLib.MAX_TIMEOUT`), whatever `maxTimeout` says, since the keeper's 2-day unbonding
-  assumes a round settles within a day of its draw. A round keeps the T+ of its request (held in
+  (`AggregatorLib.MAX_TIMEOUT`), whatever `maxTimeout` says. `maxTimeout`, with the 30 s promote grace
+  and the reveal window, must fit in the keeper's `maxRound` when the owner sets it. A round keeps the T+ of its request (held in
   `windowEnd` until the draw, which adds the draw time), so raising T+ cannot push a pending round's
   commit window past its deadline. Each new request settles due rounds in queue order until
   `settlePerRequest × its own K` slots are spent; the last round settled may overshoot by at most its

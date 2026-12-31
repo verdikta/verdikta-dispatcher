@@ -1087,14 +1087,24 @@ contract ReputationAggregator is Ownable, ReentrancyGuardTransient, Pausable {
     ///         from measured honest commit latency: mean + 2 SD), which every timeout must exceed. A request's
     ///         timeout must also be at least 900 s (AggregatorLib.MIN_TIMEOUT), so maxTimeout must be too. Each request
     ///         also checks K against the keeper's shortlist (a shortlist lowered after a request makes that
-    ///         round's draw repeat arbiters). Every request's timeout is also capped at one day
-    ///         (AggregatorLib.MAX_TIMEOUT, whatever maxTimeout says): the keeper's unbonding period (at least
-    ///         2 days) assumes a round settles within a day of its draw. A round's own T+ is tPlus or its
+    ///         round's draw repeat arbiters). The longest round (maxTimeout, the promote grace and the
+    ///         reveal window) must fit in the keeper's maxRound, which its unbonding period covers, so
+    ///         that a round's penalties land before an exiting arbiter's stake is refunded (_fitsKeeper;
+    ///         checked here, in setRewards and in setContracts). Every request's timeout is also capped
+    ///         at one day (AggregatorLib.MAX_TIMEOUT). A round's own T+ is tPlus or its
     ///         timeout / tPlusDivisor, whichever is longer, fixed at its request, so changing T+ never
     ///         strands a round in flight.
     function setLimits(uint8 maxJury_, uint40 maxTimeout_, uint40 tPlus_) external onlyOwner {
         if (maxJury_ == 0 || tPlus_ == 0 || maxTimeout_ <= tPlus_ || maxTimeout_ < AggregatorLib.MIN_TIMEOUT) revert InvalidConfig();
+        _fitsKeeper(keeper, maxTimeout_, revealWindow);
         (maxJury, maxTimeout, tPlus) = (maxJury_, maxTimeout_, tPlus_);
+    }
+
+    /// @dev The longest round, from its draw to the end of its reveals, fits in the keeper's maxRound.
+    ///      Checked when the owner sets a part of it, not per request: lower these before lowering the
+    ///      keeper's maxRound. Time to settle after the reveals is the margin the keeper's owner leaves.
+    function _fitsKeeper(ReputationKeeper k, uint40 maxTimeout_, uint40 revealWindow_) private view {
+        if (uint256(maxTimeout_) + PROMOTE_GRACE + revealWindow_ > k.maxRound()) revert InvalidConfig();
     }
 
     /// @notice The divisor of a round's own T+ (timeout / tPlusDivisor, or tPlus if that is longer). At least
@@ -1121,6 +1131,7 @@ contract ReputationAggregator is Ownable, ReentrancyGuardTransient, Pausable {
     ///      flight that are promoted after the change.
     function setRewards(uint8 drawFees_, uint40 priority, uint8 promoteFees_, uint40 revealWindow_) external onlyOwner {
         if (revealWindow_ == 0 || revealWindow_ > MAX_REVEAL_WINDOW) revert InvalidConfig();
+        _fitsKeeper(keeper, maxTimeout, revealWindow_);
         (drawRewardFees, requesterDrawPriority, promoteRewardFees, revealWindow) = (drawFees_, priority, promoteFees_, revealWindow_);
     }
 
@@ -1135,6 +1146,7 @@ contract ReputationAggregator is Ownable, ReentrancyGuardTransient, Pausable {
     function setContracts(address keeper_, address beacons_) external onlyOwner {
         if (keeper_ == address(0)) revert InvalidConfig();
         if (beacons_ != address(0) && IJuryBeacons(beacons_).keeper() != keeper_) revert InvalidConfig();
+        _fitsKeeper(ReputationKeeper(keeper_), maxTimeout, revealWindow);
         (keeper, beacons) = (ReputationKeeper(keeper_), IJuryBeacons(beacons_));
     }
 

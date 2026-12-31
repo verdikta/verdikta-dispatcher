@@ -162,7 +162,7 @@ The request reverts with `BadJury()` (from `AggregatorLib.checkJury`) unless all
 - P ≥ 2, unless N = 1 (a cluster holds at least the closest pair);
 - K ≤ `maxJury()` (50) and K ≤ the keeper's `shortlistSize()` (60);
 - `tPlus()` < timeout ≤ `maxTimeout()` (155 s < timeout ≤ 7,200 s);
-- timeout ≤ 1 day (86,400 s, `AggregatorLib.MAX_TIMEOUT`), whatever `maxTimeout()` says: the keeper's unbonding period (at least 2 days) assumes a round settles within a day of its draw.
+- timeout ≤ 1 day (86,400 s, `AggregatorLib.MAX_TIMEOUT`), whatever `maxTimeout()` says. `maxTimeout` itself, with the 30 s promote grace and the reveal window, must fit in the keeper's `maxRound()` when the owner sets it (`setLimits`, `setRewards`, `setContracts`), so that the keeper's unbonding period covers every round.
 
 The round's T+ is fixed at the request, as the `tPlus()` its timeout was checked against or its timeout / `tPlusDivisor()`, whichever is longer: a later `setLimits` or `setTPlusDivisor` does not change this round's commit window.
 

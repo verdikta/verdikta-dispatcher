@@ -1232,9 +1232,38 @@ describe("ReputationAggregator flow (items 14, 9 and 11)", function () {
     });
 
     it("no request may have a timeout above one day, whatever maxTimeout says", async () => {
+      // the keeper covers 31-day rounds, so the aggregator's owner may set 30 days
+      await keeper.setTiming(await keeper.lockDuration(), await keeper.decayPeriod(), await keeper.callDeadline(), 32 * 86400);
+      await keeper.setMaxRound(31 * 86400);
       await agg.setLimits(50, 30 * 86400, 155);                                 // accepted, but requests stay capped
       await expect(ask(H.jury(6, 5, 4, 3, 86401))).to.be.revertedWithCustomError(lib(), "BadJury");
       await ask(H.jury(6, 5, 4, 3, 86400));
+    });
+
+    it("the longest round must fit in the keeper's maxRound, checked when the owner sets a part of it (TODO item 8)", async () => {
+      // the defaults: 7,200 s timeout + 30 s promote grace + 120 s reveal window, under the keeper's day
+      expect(await keeper.maxRound()).to.equal(86400n);
+      await agg.setLimits(50, 86400 - 150, 155);                                // exactly a day in all
+      await expect(agg.setLimits(50, 86400 - 149, 155)).to.be.revertedWithCustomError(agg, "InvalidConfig");
+      await agg.setLimits(50, 7200, 155);
+      // the keeper's owner shortens: 2.5 hours of round, 26.5 hours of unbonding
+      await keeper.setMaxRound(9000);
+      await keeper.setTiming(await keeper.lockDuration(), await keeper.decayPeriod(), await keeper.callDeadline(), 86400 + 9000);
+      await agg.setLimits(50, 7200, 155);                                       // 7,350 s: fits
+      await expect(agg.setLimits(50, 8851, 155)).to.be.revertedWithCustomError(agg, "InvalidConfig");
+      await agg.setLimits(50, 8850, 155);                                       // 8,850 + 30 + 120 = 9,000
+      // the reveal window is the other part
+      await expect(agg.setRewards(20, 30, 10, 121)).to.be.revertedWithCustomError(agg, "InvalidConfig");
+      await agg.setLimits(50, 7200, 155);
+      await agg.setRewards(20, 30, 10, 1770);                                   // 7,200 + 30 + 1,770 = 9,000
+      await expect(agg.setRewards(20, 30, 10, 1771)).to.be.revertedWithCustomError(agg, "InvalidConfig");
+      // and a keeper that covers less is refused
+      const token = await (await ethers.getContractFactory("TestToken")).deploy();
+      const short = await (await H.keeperFactory()).deploy(await token.getAddress());
+      await short.setMaxRound(3600);
+      await expect(agg.setContracts(await short.getAddress(), ethers.ZeroAddress)).to.be.revertedWithCustomError(agg, "InvalidConfig");
+      await short.setMaxRound(9000);
+      await agg.setContracts(await short.getAddress(), ethers.ZeroAddress);
     });
 
     it("a round keeps the T+ of its request: raising T+ before the draw cannot push the window past the deadline", async () => {

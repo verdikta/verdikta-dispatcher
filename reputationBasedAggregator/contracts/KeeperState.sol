@@ -17,10 +17,12 @@ uint8 constant K_Q_FAR = 3;
 uint8 constant K_ROLE_GATE = 1;
 uint8 constant K_ROLE_SELECT = 2;
 uint8 constant K_ROLE_SCORE = 4;
-// Shortest unbonding: a day for the latest draw that can still read a B from before the exit
-// (MAX_DRAW_AGE), then a day for that round to finish and settle, so its penalties land
-// before the stake is refunded. Slot reuse also needs it to be at least MAX_DRAW_AGE.
-uint40 constant K_MIN_UNBONDING = 2 days;
+// Unbonding is at least MAX_DRAW_AGE + maxRound (checked when the owner sets either): a day for
+// the latest draw that can still read a B from before the exit, then the longest round (owner-set,
+// `maxRound`) for that round to finish and settle, so its penalties land before the stake is
+// refunded. Slot reuse also needs it to be at least MAX_DRAW_AGE.
+// Shortest maxRound the owner may set (the margin MIN_EVICT_AFTER has over MAX_DRAW_AGE).
+uint40 constant K_MIN_MAX_ROUND = 1 hours;
 // Oldest request block a selection may read (the aggregator's DRAW_GRACE).
 uint40 constant K_MAX_DRAW_AGE = 1 days;
 // Shortest evictAfter: an evicted key must have been ineligible at every block a draw can
@@ -173,7 +175,15 @@ abstract contract KeeperState {
     uint40 public lockDuration = 24 hours;
     uint40 public decayPeriod = 90 days;
     uint40 public callDeadline = 60;          // D, seconds
-    uint40 public unbondingPeriod = 2 days;   // owner-set, at least MIN_UNBONDING
+    uint40 public unbondingPeriod = 2 days;   // owner-set, at least MAX_DRAW_AGE + maxRound
+    /// @notice The longest time from a round's draw to its settlement that unbonding covers (owner-set,
+    ///         setMaxRound; at least MIN_MAX_ROUND). An aggregator's owner cannot set a round timeout,
+    ///         with its promote grace and reveal window, above it. A silent beacon is charged within
+    ///         this time of its pick.
+    uint40 public maxRound = 1 days;
+    /// @dev when maxRound was last raised: an exit requested before then waits for MAX_DRAW_AGE +
+    ///      maxRound from it, as an exit requested then would (completeExit)
+    uint40 internal maxRoundRaisedAt;
     uint8 public maxOffenses = 3;
     uint96 public burnPerBlock = 0;           // VDKA wei, doubled per earlier offense
     bool public burnOnBan = false;

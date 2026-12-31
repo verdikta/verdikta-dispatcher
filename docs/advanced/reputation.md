@@ -20,7 +20,7 @@ Reputation lives in the [ReputationKeeper](../contracts/reputation-keeper.md). O
 | Start (a new arbiter, and a score after a block) | 500 | `setPoints(Points)` (`start`) |
 | Maximum (scores are clamped) | 1000 | `setPoints` (`cap`) |
 
-A returning arbiter (the same operator and job ID registering again after `completeExit`) starts anew like a new key: both scores at 500 and no offenses. Unbonding takes at least 2 days, a blocked key cannot complete its exit until the block ends, and a banned key never returns.
+A returning arbiter (the same operator and job ID registering again after `completeExit`) starts anew like a new key: both scores at 500 and no offenses. Unbonding takes 2 days by default (never less than a day plus the longest round), a blocked key cannot complete its exit until the block ends, and a banned key never returns.
 
 Scores are per key, not per class, so an arbiter could raise them with its own requests in a class nobody else serves. A requester that does not trust a class can exclude it: `ReputationAggregator.setExcludedClasses` leaves every arbiter registered in that class out of the requester's juries, and because a returning key starts anew, the scores cannot be carried out of the class.
 
@@ -117,7 +117,7 @@ All are owner-only on the keeper.
 | `lockDuration` | 24 h | `setTiming(lock, decay, callDeadline, unbonding)` | Base block length, doubled per offense |
 | `decayPeriod` | 90 days | `setTiming(...)` | Clean time that forgives one offense |
 | `callDeadline` | 60 s | `setTiming(...)` | Time to answer a health call |
-| `unbondingPeriod` | 2 days | `setTiming(...)` | At least `MIN_UNBONDING` (2 days) |
+| `unbondingPeriod` | 2 days | `setTiming(...)` | At least `MAX_DRAW_AGE` (1 day) + `maxRound` (`setMaxRound`, 1 day by default) |
 | `maxOffenses` | 3 | `setPenalties(maxOffenses, burnPerBlock, burnOnBan)` | Blocks before a ban (1 to 16) |
 | `burnPerBlock` | 0 | `setPenalties(...)` | VDKA burned per block, doubled per offense |
 | `burnOnBan` | false | `setPenalties(...)` | Burn the whole stake on a ban |

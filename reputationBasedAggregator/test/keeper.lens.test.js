@@ -45,8 +45,8 @@ describe("keeper lens", function () {
     expect(await keeper.registryLength()).to.equal(0n);
     expect(await keeper.classStats(128)).to.deep.equal([0n, 0n, 0n]);
     expect([await keeper.T_DELIVERED(), await keeper.C_COMMITTED(), await keeper.ROLE_SELECT()]).to.deep.equal([1n, 128n, 2n]);
-    expect([await keeper.MIN_UNBONDING(), await keeper.MAX_DRAW_AGE(), await keeper.MIN_EVICT_AFTER()])
-      .to.deep.equal([172800n, 86400n, 90000n]);
+    expect([await keeper.MIN_MAX_ROUND(), await keeper.MAX_DRAW_AGE(), await keeper.MIN_EVICT_AFTER()])
+      .to.deep.equal([3600n, 86400n, 90000n]);
     expect(await keeper.DEAD()).to.equal("0x000000000000000000000000000000000000dEaD");
     // the same answers as the keeper's own state
     expect(await keeper.approvedContracts(await keeper.owner())).to.equal(false);

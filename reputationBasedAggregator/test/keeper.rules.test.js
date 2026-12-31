@@ -227,6 +227,58 @@ describe("ReputationKeeper rules (item 14)", function () {
       await keeper.completeExit(arbs[1].key);
     });
 
+    it("unbonding covers a day of draws plus the longest round, checked when the owner sets either (TODO item 8)", async () => {
+      const [lock, decay, dead] = [await keeper.lockDuration(), await keeper.decayPeriod(), await keeper.callDeadline()];
+      const stranger = (await ethers.getSigners())[5];
+      expect(await keeper.maxRound()).to.equal(BigInt(DAY));                 // as before: 1 day + 1 day
+      await expect(keeper.connect(stranger).setMaxRound(7200)).to.be.revertedWithCustomError(keeper, "OwnableUnauthorizedAccount");
+      // at least an hour, and never more than unbonding covers
+      await expect(keeper.setMaxRound(3599)).to.be.revertedWithCustomError(keeper, "BadParams");
+      await expect(keeper.setMaxRound(DAY + 1)).to.be.revertedWithCustomError(keeper, "BadParams");
+      // unbonding cannot be shortened before the longest round is
+      await expect(keeper.setTiming(lock, decay, dead, DAY + 9000)).to.be.revertedWithCustomError(keeper, "BadParams");
+      await keeper.setMaxRound(9000);                                        // 2.5 hours
+      await expect(keeper.setTiming(lock, decay, dead, DAY + 8999)).to.be.revertedWithCustomError(keeper, "BadParams");
+      await keeper.setTiming(lock, decay, dead, DAY + 9000);
+      expect(await keeper.unbondingPeriod()).to.equal(BigInt(DAY + 9000));
+      // the longest round cannot be raised before unbonding is
+      await expect(keeper.setMaxRound(9001)).to.be.revertedWithCustomError(keeper, "BadParams");
+      // an exit under the short period
+      await keeper.requestExit(arbs[0].key);
+      await time.increase(DAY + 8990);
+      await expect(keeper.completeExit(arbs[0].key)).to.be.revertedWithCustomError(keeper, "StillBonded");
+      await time.increase(11);
+      await keeper.completeExit(arbs[0].key);
+    });
+
+    it("an exit requested before the longest round was raised waits as one requested at the raise", async () => {
+      const [lock, decay, dead] = [await keeper.lockDuration(), await keeper.decayPeriod(), await keeper.callDeadline()];
+      await keeper.setMaxRound(3600);
+      await keeper.setTiming(lock, decay, dead, DAY + 3600);
+      await keeper.requestExit(arbs[0].key);                                 // free at +1 day +1 hour
+      const exitAt = BigInt(await time.latest()) + BigInt(DAY + 3600);
+      expect((await keeper.getArbiter(arbs[0].key)).exitAt).to.equal(exitAt);
+      await time.increase(3600);
+      // lowering, or setting the same value, holds nobody
+      await keeper.setMaxRound(3600);
+      expect((await keeper.getArbiter(arbs[0].key)).exitAt).to.equal(exitAt);
+      // the owner lengthens rounds: unbonding first, then the longest round
+      await keeper.setTiming(lock, decay, dead, DAY + 7200);
+      expect((await keeper.getArbiter(arbs[0].key)).exitAt).to.equal(exitAt);   // a longer unbonding alone holds nobody
+      await keeper.setMaxRound(7200);
+      const held = BigInt(await time.latest()) + BigInt(DAY + 7200);
+      expect((await keeper.getArbiter(arbs[0].key)).exitAt).to.equal(held);     // the lens shows the later time
+      expect((await keeper.getArbiter(arbs[2].key)).exitAt).to.equal(0n);       // not exiting
+      await time.increaseTo(exitAt + 1n);
+      await expect(keeper.completeExit(arbs[0].key)).to.be.revertedWithCustomError(keeper, "StillBonded");
+      await time.increaseTo(held);
+      await keeper.completeExit(arbs[0].key);
+      // an exit requested after the raise is held by its own clock only
+      await keeper.requestExit(arbs[1].key);
+      const at1 = BigInt(await time.latest()) + BigInt(DAY + 7200);
+      expect((await keeper.getArbiter(arbs[1].key)).exitAt).to.equal(at1);
+    });
+
     it("a returning key starts anew (scores at start, no offenses), and takes its classes from the new registration", async () => {
       const a0 = arbs[0];
       await apply([a0.key], [H.code(H.T.MISS_FINISHED, H.Q.FAR)]);           // 300 / 300
