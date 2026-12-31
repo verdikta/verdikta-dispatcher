@@ -80,7 +80,7 @@ Lists stay dense: when an arbiter leaves a class list (`completeExit`, or an evi
 
 ## The Keeper's Shortlist
 
-`selectArbiters` does not look at the whole class. It visits the class list as of B in a random order derived from the seed (`keccak256(seed, "walk")`): random positions without repeats, tracked in a bitmap. It adds each eligible arbiter to the shortlist and stops once the shortlist holds `shortlistSize` arbiters (60) or it has visited `maxScan` entries (400), freed slots and ineligible arbiters included. After 2 × min(n, `maxScan`) random draws it finishes with a sweep from a random start over the unvisited positions, so it stays bounded and can still reach every entry.
+`selectArbiters` does not look at the whole class. It visits the class list as of B in a random order derived from the seed (`keccak256(seed, "walk")`): random positions without repeats, tracked in a bitmap. It adds each eligible arbiter to the shortlist and stops once the shortlist holds `shortlistSize` arbiters (60) or it has visited `maxScan` entries (350), freed slots and ineligible arbiters included. After 2 × min(n, `maxScan`) random draws it finishes with a sweep from a random start over the unvisited positions, so it stays bounded and can still reach every entry.
 
 Because the order is a uniform random sample, where an arbiter sits in the list does not matter: a cartel that registers back to back is drawn no more often than any other set. The cost, about 270 gas per entry visited (measured at optimizer runs 200; the build uses 20 since 2026-11-25), does not grow with the pool. `scansAll(class)` is true when the class list is no longer than `maxScan`, so the walk covers all of it and whether it finds enough arbiters does not depend on the seed.
 
@@ -114,7 +114,7 @@ If `m` is 0 the keeper reverts with `NoEligibleArbiters()`. The aggregator catch
 
 If the shortlist holds fewer arbiters than K (m < K), the draw does not fail. All m are drawn and the remaining slots repeat them in draw order: slot k holds pick `k mod m`. A repeated arbiter answers, is paid and is scored once per slot. This lets a small pool (testing, start-up, a niche class) still answer. Selection refuses only at zero eligible.
 
-Repeats happen when fewer than K arbiters are eligible, and also in a deep pool in two cases: the aggregator checks K against the keeper's `shortlistSize()` only at request time, so the owner lowering `shortlistSize` below a pending round's K makes its draw repeat; and the walk stops at `maxScan` entries, so a large class whose first 400 visited entries hold fewer than K eligible arbiters repeats too.
+Repeats happen when fewer than K arbiters are eligible, and also in a deep pool in two cases: the aggregator checks K against the keeper's `shortlistSize()` only at request time, so the owner lowering `shortlistSize` below a pending round's K makes its draw repeat; and the walk stops at `maxScan` entries, so a large class whose first 350 visited entries hold fewer than K eligible arbiters repeats too.
 
 !!! warning "A repeated arbiter can decide a round alone"
     A requester who chooses a class, or a fee ceiling, that only its own arbiter fits gets a jury of one operator. P ≥ 2 then does not mean two independent answers, and a Q-of-N rule on `getOutcomeScores` counts slots, not arbiters. Check `eligibleCount(class, maxFee)` before relying on a round, and in an application, don't let the party who benefits from the result choose the class or the ceiling. See [Security Model](security.md#thin-pools-and-self-chosen-juries).
@@ -165,7 +165,7 @@ What the cluster does and does not protect: once the reveals share a length, no 
 | Parameter | Default | Setter | Description |
 |-----------|---------|--------|-------------|
 | `shortlistSize` | 60 | `ReputationKeeper.setSelection(shortlist, maxScan, liveRandom)` | Largest shortlist; every request's K must fit it |
-| `maxScan` | 400 | `setSelection(...)` | Entries visited per walk, at least the shortlist |
+| `maxScan` | 350 | `setSelection(...)` | Entries visited per walk, at least the shortlist |
 | `liveRandom` | 3 | `setSelection(...)` | Extra health calls per draw |
 | `callDeadline` | 60 s | `ReputationKeeper.setTiming(lock, decay, deadline, unbonding)` | Time to answer a health call before freezing |
 | `maxJury`, `maxTimeout`, `tPlus` | 50, 7,200 s, 155 s | `ReputationAggregator.setLimits(...)` | Bounds on the request's jury; no timeout may exceed 1 day, whatever `maxTimeout` says. A round's own T+ is `tPlus` or its timeout / 6, whichever is longer |

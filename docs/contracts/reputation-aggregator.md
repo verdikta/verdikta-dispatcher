@@ -126,14 +126,14 @@ The function keeps its historical name. It is `payable`: the ETH travels with th
 #### Excluded classes
 
 ```solidity
-function setExcludedClasses(uint64[] calldata classes) external   // none to four class ids, none of them 0
+function setExcludedClasses(uint64[] calldata classes) external   // none to three class ids, none of them 0
 function excludedOf(address requester) view returns (uint256)     // 64 bits per class, 0 = none
 function excludedClasses(bytes32 aggId) view returns (uint256)    // what a round was requested with
 ```
 
-A requester may name up to four classes its requests exclude. Each request copies the requester's list, and its jury is then drawn only from arbiters of `requestedClass` that are not also registered in an excluded class. An empty list clears it, and a change never reaches a round already requested. A contract sets the list and requests in one transaction; a wallet sets it once, or before a request that needs another list.
+A requester may name up to three classes its requests exclude. Each request copies the requester's list, and its jury is then drawn only from arbiters of `requestedClass` that are not also registered in an excluded class. An empty list clears it, and a change never reaches a round already requested. A contract sets the list and requests in one transaction; a wallet sets it once, or before a request that needs another list.
 
-The check costs one storage read per arbiter visited, whatever the number of its classes: the keeper keeps one word of class tags per arbiter, written at registration. A tag is 50 bits of a hash over the arbiter's key and the class, so an arbiter in an excluded class is always left out, and one that is in none of them is left out of a draw by mistake with a probability of about 2 in 10^14 per draw. The tag is keyed by the arbiter, so nobody can cause that for another's arbiter. In the worst pool for it (more than `maxScan` arbiters in the class, most of them also in an excluded class, four excluded ids) a Jumbo draw takes about 15.1 to 15.4M gas, under the 16,777,216 per-transaction cap; `test/gas.test.js` holds it at least 1M under.
+The check costs one storage read per arbiter visited, whatever the number of its classes: the keeper keeps one word of class tags per arbiter, written at registration. A tag is 50 bits of a hash over the arbiter's key and the class, so an arbiter in an excluded class is always left out, and one that is in none of them is left out of a draw by mistake with a probability of about 2 in 10^14 per draw. Excluded ids are any numbers the requester picks, so a requester can search for an id whose tag collides with one arbiter's (about 2 × 10^14 hashes) and leave that arbiter out of its own draws, one arbiter per id. This is accepted: the ids are public, and a requester may exclude any class anyway. In the worst pool for the check (more than `maxScan` arbiters in the class, most of them also in an excluded class, three excluded ids) a Jumbo draw takes about 14.1 to 14.2M gas at `maxScan` 350, under the 16,777,216 per-transaction cap; `test/gas.test.js` holds it at least 2M under.
 
 Use it to leave out arbiters of a class you do not trust, for example a class where an arbiter raised its scores with its own requests. An arbiter takes its classes at registration and a returning key starts anew, so scores earned in a class cannot be carried out of it. With fewer arbiters left than K the seats repeat those left, as in any thin class; with none left the draw fails and the request is refunded. Beacons are picked from the whole class, since they supply randomness and not a verdict. Reverts with `BadInput()` for more than four classes or a class id of 0.
 
@@ -220,7 +220,7 @@ function cancelUnsealed(bytes32 aggId) external
 - **Repeats.** When the keeper's shortlist ends up with m < K arbiters, the jury fills with repeats: slot k holds pick k mod m. This happens:
     - when fewer than K arbiters are eligible;
     - when `shortlistSize()` was lowered below K after the request (selection reads the current value);
-    - when the walk stops at `maxScan()` (400) entries before it has found K eligible ones, though the class holds more.
+    - when the walk stops at `maxScan()` (350) entries before it has found K eligible ones, though the class holds more.
 
     One operator can then hold several slots, or every slot. Each slot is paid, committed, revealed and scored separately, and a Q-of-N rule over `getOutcomeScores` counts slots, not distinct arbiters. Selection fails (`NoEligibleArbiters`) only when it finds none.
 - If the keeper finds no eligible arbiter, the round fails (phase 8, `EvaluationFailed(aggId, 1)`). The prepay is refunded, since no jury could be drawn and so the refund is no re-roll.

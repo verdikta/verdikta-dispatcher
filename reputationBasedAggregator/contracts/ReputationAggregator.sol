@@ -302,7 +302,7 @@ contract ReputationAggregator is Ownable, ReentrancyGuardTransient, Pausable {
     ///         (one fulfilment per request, from its operator only); 0 after
     mapping(bytes32 => uint256) public requestRef;
     mapping(address => uint256) public ethOwed;
-    /// @notice The classes each requester excludes (setExcludedClasses): up to four class ids, 64 bits each
+    /// @notice The classes each requester excludes (setExcludedClasses): up to three class ids, 64 bits each
     ///         from the low end, 0 = none. A request copies its requester's value, so a later change
     ///         does not touch a round already requested.
     mapping(address => uint256) public excludedOf;
@@ -315,7 +315,7 @@ contract ReputationAggregator is Ownable, ReentrancyGuardTransient, Pausable {
     }
 
     // ================================================================== request
-    /// @notice Set the classes the caller's requests exclude from now on (none to four class ids, none 0;
+    /// @notice Set the classes the caller's requests exclude from now on (none to three class ids, none 0;
     ///         an empty list clears them). A request then draws its jury only from arbiters of its class
     ///         that are not also registered in an excluded class. A requester uses it to leave out
     ///         arbiters of a class it does not trust, for example one where scores were raised by an
@@ -324,7 +324,7 @@ contract ReputationAggregator is Ownable, ReentrancyGuardTransient, Pausable {
     ///         and requests in one transaction. Beacons are picked from the whole class: they supply
     ///         randomness, not a verdict.
     function setExcludedClasses(uint64[] calldata classes) external {
-        if (classes.length > 4) revert BadInput();
+        if (classes.length > 3) revert BadInput();
         uint256 ex;
         for (uint256 i = 0; i < classes.length; i++) {
             if (classes[i] == 0) revert BadInput();

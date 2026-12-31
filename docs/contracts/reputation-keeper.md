@@ -182,7 +182,7 @@ struct SelectParams {
     uint256 estimatedBaseCost;         // below maxFee
     uint256 maxFeeBasedScalingFactor;  // at least 1
     uint64 requestedClass;
-    uint256 excluded;                  // up to four class ids, 64 bits each from the low end (0 = none):
+    uint256 excluded;                  // class ids (the aggregator allows three), 64 bits each from the low end (0 = none):
                                        // an arbiter registered in any of them is not drawn
 }
 
@@ -206,7 +206,7 @@ Both revert with `NotApproved()` for a caller that `setApproved` has not approve
     - registered, and not paused, banned, exiting or understaked;
     - not blocked and not frozen;
     - posted fee at most `maxFee`.
-2. **Walk**: the class list as of `atBlock` is visited in a random order derived from the seed, without repeats. The walk stops when the shortlist is full (`shortlistSize()`, 60) or after `maxScan()` (400) entries. After 2 × min(n, `maxScan`) random draws it finishes with a sweep over the entries not yet visited, so it can reach every entry. Where an arbiter sits in the list does not matter. `scansAll(cls)` is true when the list is no longer than `maxScan`.
+2. **Walk**: the class list as of `atBlock` is visited in a random order derived from the seed, without repeats. The walk stops when the shortlist is full (`shortlistSize()`, 60) or after `maxScan()` (350) entries. After 2 × min(n, `maxScan`) random draws it finishes with a sweep over the entries not yet visited, so it can reach every entry. Where an arbiter sits in the list does not matter. `scansAll(cls)` is true when the list is no longer than `maxScan`.
 3. **Weight** of each shortlisted arbiter:
 
     ```
@@ -363,7 +363,7 @@ function setEvictAfter(uint40 t) external onlyOwner
 
 ### Dense lists and eviction
 
-A selection visits at most `maxScan` (400) slots of the class list. A slot that holds no arbiter,
+A selection visits at most `maxScan` (350) slots of the class list. A slot that holds no arbiter,
 or an arbiter that cannot be drawn, still costs a visit, so a list much longer than its eligible
 arbiters gives thin juries: fewer distinct arbiters, repeated to fill the jury. (Before 2026-11-28
 an exit left a hole in the list for good. Registering junk keys in a class and exiting them after
@@ -665,7 +665,7 @@ Scores are capped at `cap` (1,000). The −20 for a seat that never committed in
 | `burnPerBlock` | 0 | VDKA wei burned per block, doubled per earlier offense | `setPenalties` |
 | `burnOnBan` | false | Burn the whole stake on a ban | `setPenalties` |
 | `shortlistSize` | 60 | Most arbiters weighed per selection; also bounds a request's K | `setSelection` |
-| `maxScan` | 400 | Most list entries visited per selection | `setSelection` |
+| `maxScan` | 350 | Most list entries visited per selection | `setSelection` |
 | `evictAfter` | 2 days | Idle time before anyone may evict an arbiter from its class lists (at least 1 day + 1 hour) | `setEvictAfter` |
 | `liveRandom` | 3 | Extra random health calls per selection | `setSelection` |
 

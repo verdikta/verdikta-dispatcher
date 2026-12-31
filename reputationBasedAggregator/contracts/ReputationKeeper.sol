@@ -774,8 +774,10 @@ contract ReputationKeeper is Ownable, KeeperState {
     ///
     ///      A tag is 50 bits of a hash, so an arbiter that is in none of the excluded classes is
     ///      taken for excluded with probability about 2e-14 per draw that visits it (five classes,
-    ///      four excluded ids). It is then left out of that draw and nothing else; an arbiter in an
-    ///      excluded class is always excluded.
+    ///      three excluded ids). It is then left out of that draw and nothing else; an arbiter in an
+    ///      excluded class is always excluded. A requester can search for an id that collides with
+    ///      one arbiter's tag and so leave that arbiter out of its own draws: accepted (owner,
+    ///      2026-12-31), since the ids are public and any id may be excluded anyway.
     function _excluded(bytes32 key, uint256 ex) internal view returns (bool) {
         if (ex == 0) return false;
         uint256 tags = classTags[key];

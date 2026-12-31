@@ -38,8 +38,9 @@ describe("ReputationAggregator: excluded classes", function () {
   const juryKeys = (r) => Object.values(r.slots).map((s) => s.arb.key);
   const driver = (K) => new RoundDriver(core, [...clean, ...farm], requester, { jury: H.jury(K, K - 1, 4, 3, 900) });
 
-  it("setExcludedClasses: none to four class ids, none of them 0; an empty list clears", async () => {
-    await expect(agg.connect(requester).setExcludedClasses([1, 2, 3, 4, 5])).to.be.revertedWithCustomError(agg, "BadInput");
+  it("setExcludedClasses: none to three class ids, none of them 0; an empty list clears", async () => {
+    await expect(agg.connect(requester).setExcludedClasses([1, 2, 3, 4])).to.be.revertedWithCustomError(agg, "BadInput");
+    await agg.connect(requester).setExcludedClasses([1, 2, 3]);
     await expect(agg.connect(requester).setExcludedClasses([555, 0])).to.be.revertedWithCustomError(agg, "BadInput");
     await expect(agg.connect(requester).setExcludedClasses([555, 777]))
       .to.emit(agg, "ExcludedClassesSet").withArgs(requester.address, [555n, 777n]);
@@ -142,18 +143,18 @@ describe("ReputationAggregator: excluded classes, the tag word", function () {
     await H.installHistory();
   });
 
-  it("an arbiter is excluded wherever the class stands among its five, and wherever the id stands among the four", async () => {
+  it("an arbiter is excluded wherever the class stands among its five, and wherever the id stands among the three", async () => {
     expect(await drawn([])).to.deep.equal(keysOf(all));
     const rest = keysOf([...outside, all.inY]);
-    // the excluded id in each of the four positions of the requester's list
-    for (let at = 0; at < 4; at++) {
-      const ids = [601n, 602n, 603n, 604n];
+    // the excluded id in each of the three positions of the requester's list
+    for (let at = 0; at < 3; at++) {
+      const ids = [601n, 602n, 603n];
       ids[at] = X;
       expect(await drawn(ids), `X as id ${at}`).to.deep.equal(rest);
     }
     expect(await drawn([X]), "X alone").to.deep.equal(rest);
-    // four ids that nobody holds exclude nobody; two that are held exclude both groups
-    expect(await drawn([601n, 602n, 603n, 604n])).to.deep.equal(keysOf(all));
+    // three ids that nobody holds exclude nobody; two that are held exclude both groups
+    expect(await drawn([601n, 602n, 603n])).to.deep.equal(keysOf(all));
     expect(await drawn([Y, X])).to.deep.equal(keysOf(outside));
   });
 

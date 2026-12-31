@@ -145,7 +145,7 @@ abstract contract KeeperState {
         uint256 estimatedBaseCost;
         uint256 maxFeeBasedScalingFactor;
         uint64 requestedClass;
-        uint256 excluded;             // up to four class ids, 64 bits each from the low end (0 = none):
+        uint256 excluded;             // class ids (the aggregator allows three), 64 bits each from the low end (0 = none):
                                       // an arbiter registered in any of them is not drawn
     }
 
@@ -188,7 +188,7 @@ abstract contract KeeperState {
     uint96 public burnPerBlock = 0;           // VDKA wei, doubled per earlier offense
     bool public burnOnBan = false;
     uint16 public shortlistSize = 60;
-    uint16 public maxScan = 400;              // bound on entries walked per selection
+    uint16 public maxScan = 350;              // bound on entries walked per selection
     uint8 public liveRandom = 3;              // extra random health calls per selection
     /// @notice How long an arbiter must have been paused, frozen, banned (past its block) before anyone
     ///         may evict it from its class lists (owner-set, above MIN_EVICT_AFTER). An exiting arbiter

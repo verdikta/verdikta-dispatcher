@@ -22,7 +22,8 @@ release is in `TODO-LONGTERM.md`.
 From "Next contract iteration":
 - Items 1 to 4: the 7,200 s round, the bonus scaled by the jury, M+ and T+ (its divisor an owner
   setting, `setTPlusDivisor`, since 2026-12-31).
-- Item 5: the exclusion tag word (a Jumbo draw with excluded classes fits under the gas cap again).
+- Item 5: the exclusion tag word (a Jumbo draw with excluded classes fits under the gas cap again);
+  `maxScan` 350 and at most three excluded ids (2026-12-31), about 2.6M under the cap. Closed.
 - Item 6: pause from the node's keys with `ArbiterPaused` and `pauseOf`; in the arbiter, the
   readiness check (its pause job is written and not installed).
 - Item 7: the reworded guarantee, in the documents.
@@ -66,8 +67,6 @@ From "Next contract iteration":
 - Item 15: pay or remove the unpaid keeper steps (`sealSeed`, `closeCommits`); each option changes
   the fee formula.
 - Item 11: the route to a production builder signature (recommendation recorded there).
-- Item 5: the options for more gas margin in the excluded worst case (`maxScan` 300, fewer excluded
-  ids, a two-transaction draw), to look at before deploying.
 - Item 7: whether to change the code instead of the guarantee.
 - The older open decisions further down (bonus capture by a mimic cartel, the aggregate
   `getEvaluation` reports, -400 for a withholding beacon, the abstain dodge, the beacon flag for
@@ -399,6 +398,27 @@ Changes to make at the next redeployment of the v2 contracts. Nothing here is im
 5. **A Jumbo draw with excluded classes can exceed the per-transaction gas cap: make the exclusion
    check one storage read** (found 2026-12-17; direction decided 2026-12-17, to revisit before the
    deploy).
+   - **Owner decision 2026-12-31, which closes this item: `maxScan` 350 by default and at most
+     three excluded ids; the tag collision is accepted.** In the source the same day, not deployed.
+     - Measured with the kept test (`test/gas.test.js`, the same pool, three ids, the held one
+       compared last): 14.13M gas without beacons and 14.18M with, 2.6M under the cap. The test
+       now fails under 2M of margin. Scratch runs of the variants (not kept; they vary by about
+       0.2M with the seed): 400 and four ids 15.17M / 15.23M; 400 and two 14.68M / 14.83M; 350
+       and four 14.09M / 13.85M; 350 and two 13.95M / 14.19M; 300 and two 12.45M / 12.58M. So
+       `maxScan` gives most of the margin and the number of ids little.
+     - The limit of three is in the aggregator (`setExcludedClasses`, `BadInput`), and in the
+       applications repository in both mock aggregators, `BountyEscrow.createBountyExcluding`
+       ("bad excluded classes") and stake attestation's `excludeClasses` ("too many excluded
+       classes", in `RecordLogic`): a fourth id there would make every round's request revert.
+     - The collision, corrected: the line below that nobody can cause one for another's arbiter
+       is wrong. Excluded ids are any 64-bit numbers the requester picks, so a requester can
+       search for an id whose tag equals one of a chosen arbiter's five (about 2e14 hashes) and
+       leave that arbiter out of its own draws, one arbiter per id, three at most. An arbiter
+       cannot dodge an exclusion this way. Accepted by the owner: it is all visible, and any id
+       may be excluded anyway. Not built: confirming a hit exactly (about 7.7k gas per visited
+       arbiter that really is excluded, about 2.7M in the worst case, by estimate from the
+       figures before the tag word), or refusing ids no arbiter holds.
+     - `maxScan` 350 means a draw looks at 350 entries of a larger class before it stops.
    - **In the source since 2026-12-29, not deployed:** the tag word, as decided. One word per
      arbiter (`KeeperState.classTags`), five lanes of 51 bits, written by `registerArbiter` and
      cleared by `completeExit`; `_excluded` reads it once and compares all five lanes at once

@@ -141,7 +141,7 @@ timeout), so one deployment serves every class. Local networks get a `MockLinkTo
 - **Selection visits the class list in random order.** The walk draws random positions without
   repeats (a bitmap of visited positions), so where an arbiter sits in the list does not matter: a
   cartel that registers back to back is drawn no more often than any other set. It stops at the
-  shortlist (60) or `maxScan` (400) entries, and after 2 × min(n, `maxScan`) draws it finishes with
+  shortlist (60) or `maxScan` (350) entries, and after 2 × min(n, `maxScan`) draws it finishes with
   a sweep of the unvisited entries, so it stays bounded and can reach every entry. About 270 gas per
   entry visited, at any pool size. `pickBeacons` uses the same walk.
 - **One-number answers.** A reveal may hold a single value. When that is the most common length among
@@ -188,7 +188,7 @@ timeout), so one deployment serves every class. Local networks get a `MockLinkTo
   alone. Only when none is eligible does the draw fail the round and refund (no jury could be drawn,
   so it is no re-roll). K is checked against the keeper's shortlist at request time only, so repeats
   can also come from a deep pool: if the owner lowers `shortlistSize` below a pending round's K, or if
-  the walk's `maxScan` (400) entries, freed and ineligible ones included, hold fewer than K eligible
+  the walk's `maxScan` (350) entries, freed and ineligible ones included, hold fewer than K eligible
   arbiters. A requester who picks a class or fee ceiling that only its own arbiter fits gets a jury
   of one operator: P ≥ 2 then does not mean two independent arbiters, and a Q-of-N rule counts
   slots, not arbiters.

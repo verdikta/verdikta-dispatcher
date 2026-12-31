@@ -198,14 +198,14 @@ describe("gas and cost (300-arbiter pool)", function () {
 
 // The worst draw an exclusion list can cause (TODO, next iteration, item 5): a class of more than
 // maxScan arbiters of which most are also in a class the requester excludes, so the scan runs to
-// maxScan (400) and nearly every arbiter it visits is checked and left out. Exclusion lists are
+// maxScan (350) and nearly every arbiter it visits is checked and left out. Exclusion lists are
 // public and anyone may register in any class, so somebody can build this pool against a requester.
 // Before the tag word (KeeperState.classTags) the check read each visited arbiter's class list, and
 // this draw took 17.4M gas: over the cap, so the round could only be cancelled.
 describe("gas: a Jumbo draw whose scan is mostly excluded (420 arbiters of five classes, 360 excluded)", function () {
   this.timeout(1_800_000);
   const EXCLUDED = 555n;
-  const MIN_MARGIN = 1_000_000;            // the draw must stay this far under the per-transaction cap
+  const MIN_MARGIN = 2_000_000;            // the draw must stay this far under the per-transaction cap
   let core, arbs, requester, fresh;
 
   before(async () => {
@@ -216,8 +216,8 @@ describe("gas: a Jumbo draw whose scan is mostly excluded (420 arbiters of five 
       classes: (i) => [1, 20_000 + i * 4, 20_001 + i * 4, 20_002 + i * 4, i < 360 ? EXCLUDED : 20_003 + i * 4],
     });
     await core.agg.setLimits(50, 3600, 155);
-    // four ids, the one that is held compared last (the check takes the list from its end)
-    await core.agg.connect(requester).setExcludedClasses([EXCLUDED, 601n, 602n, 603n]);
+    // three ids, the one that is held compared last (the check takes the list from its end)
+    await core.agg.connect(requester).setExcludedClasses([EXCLUDED, 601n, 602n]);
     fresh = await takeSnapshot();
   });
   // each case on a pool no draw has touched: a second draw on the same pool costs about 2M less

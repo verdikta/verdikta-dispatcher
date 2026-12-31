@@ -101,7 +101,7 @@ The bounty program's presets were sized for this (item 15): Small (6/5/4/3) and 
 
 ### Thin Pools and Self-Chosen Juries
 
-If fewer arbiters are eligible than K, the draw repeats them (slot k holds pick k mod m) instead of failing; it refuses only at zero eligible. Repeats also happen in a deep pool if the owner lowers `shortlistSize` below a pending round's K (K is checked against it only at request time), or if the walk's `maxScan` entries (400, freed and ineligible ones included) hold fewer than K eligible arbiters.
+If fewer arbiters are eligible than K, the draw repeats them (slot k holds pick k mod m) instead of failing; it refuses only at zero eligible. Repeats also happen in a deep pool if the owner lowers `shortlistSize` below a pending round's K (K is checked against it only at request time), or if the walk's `maxScan` entries (350, freed and ineligible ones included) hold fewer than K eligible arbiters.
 
 A repeated arbiter is paid and scored per slot, and **one arbiter can decide a round alone**. A requester who picks a class, or a fee ceiling, that only its own arbiter fits gets a jury of one operator: P ≥ 2 then does not mean two independent arbiters, and a Q-of-N count on `getOutcomeScores` counts slots, not arbiters. Applications must not let the party who benefits from a result choose the class or the ceiling freely, and should check the keeper's `eligibleCount(class, maxFee)` before trusting a round.
 
