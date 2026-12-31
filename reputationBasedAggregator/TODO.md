@@ -39,6 +39,18 @@ From "Next contract iteration":
 - The stake attestation Foundry build, ported to v2 on 2026-12-29 (interfaces from the v2 ABIs, the
   base and the suite on the v2 round; 25 tests pass with forge v1.8.5). Its listing draft still
   needs a new `baseCommit` once the port is pushed.
+  - **Its bytecode comparison fails for `ClaimLogic`** (found 2026-12-30): 24,437 bytes of code
+    from Hardhat, 24,286 from forge; the other five contracts match. solc reads the OpenZeppelin
+    files before the contracts in Hardhat's build and after them in forge's, where they are loaded
+    again through the include path, and with `viaIR` that order changes the code. It has been so
+    since the build was merged onto the v2 contracts (2026-11-30). Owner decision 2026-12-30: the
+    layout stays as it is (a remapping makes forge rebuild everything when the built tree is
+    moved; the vendored folders at the repository root match, but sit outside
+    `stake-attestation/`). The Hardhat build is the one deployed and tested. Details in the
+    applications repository, `stake-attestation/README.md`, "The Foundry build".
+  - **Open: the Foundry CI workflow fails on that step** (`stake-attestation-foundry.yml` runs
+    `compare-bytecode.js`) once `beacon` is pushed. To settle before then: let the check expect
+    the `ClaimLogic` difference, or accept a failing workflow.
 - The thin-pool rule for beacons (2026-12-29): beacons repeat when fewer than the quorum are found.
 
 ### Open and buildable now
