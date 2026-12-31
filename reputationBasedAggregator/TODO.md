@@ -57,6 +57,8 @@ From "Next contract iteration":
 ### Open and buildable now
 - Item 6, remaining: install the arbiter's pause job once the new keeper is deployed, and run it on
   a node; decide whether a paused arbiter's seat is skipped in scoring (now: scored as ever).
+  The other open point of item 6 is decided (2026-12-31): a panel with a model missing is ready,
+  and the arbiter answers with the models that are available.
 
 ### Waiting for an owner decision
 - Item 15: pay or remove the unpaid keeper steps (`sealSeed`, `closeCommits`); each option changes
@@ -564,6 +566,14 @@ Changes to make at the next redeployment of the v2 contracts. Nothing here is im
      - The open point, as I set it for now: not ready when every model of one provider in a
        registered class is down; one model missing among others stays ready
        (`READINESS_STRICT=1` for any model). For the owner to confirm.
+     - **Owner decision 2026-12-31: the arbiter answers with the models that are available.**
+       In the arbiter's source the same day: not ready only when every model of a registered
+       class is down (a whole provider missing no longer counts while another model answers),
+       and the AI Node's default minimum is one model, where it was every model since 2026-11
+       (`MIN_SUCCESSFUL_MODELS_PERCENT`, default 0; 1 restores the every-model rule). The cost
+       was known when it was decided: arbiters of one round may judge with different models, as
+       on bounty 398. The e2e scenario `incomplete-jury` still expects the every-model rule and
+       passes only against canaries set to 1.
      - Nothing a requester sends changes the state: a failed evaluation only brings the next
        model probe forward. Otherwise a request naming a model nobody has would take arbiters
        out of selection.
