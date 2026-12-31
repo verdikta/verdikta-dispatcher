@@ -53,7 +53,7 @@ approved (`isContractApproved`), and the keeper is the one they already list.
 |---|---|---|---|
 | A1 | Deploy `AggregatorLib`, `ScoringLib` and `ReputationAggregator(link, 0)`. `deploy/01_aggregator.js` skips an aggregator already recorded for the network, so move the old record aside first (keep it: it is the only record of the old address) or deploy under another name. **Not checked: which of the two the scripts need.** | deployer | code at the address; `version()` |
 | A2 | `aggregator.setContracts(keeper, beacons)` | aggregator owner | `keeper()`, `beacons()` |
-| A3 | Copy the settings: `setLimits(maxJury, maxTimeout, tPlus)`, `setParams(bonusFactor, settlePerRequest, dispatchGas, spread floor, maxOracleFee)`, `setRewards(drawFees, priority, promoteFees, revealWindow)`. `deploy/03_config.js` applies the launch values once per network and will not run again, so call the setters. | aggregator owner | read each back against the old aggregator |
+| A3 | Copy the settings: `setLimits(maxJury, maxTimeout, tPlus)`, `setTPlusDivisor(divisor)`, `setParams(bonusFactor, settlePerRequest, dispatchGas, spread floor, maxOracleFee)`, `setRewards(drawFees, priority, promoteFees, revealWindow)`. `deploy/03_config.js` applies the launch values once per network and will not run again, so call the setters. | aggregator owner | read each back against the old aggregator |
 | A4 | `keeper.setApproved(newAggregator, true)` | keeper owner | `approvedContracts(newAggregator)` |
 | A5 | `beacons.setApproved(newAggregator, true)` | beacons owner | `approved(newAggregator)` |
 | A6 | One paid round end to end on the new aggregator (`./single-query.sh`), at the smallest class | anyone | result returned; arbiters paid |

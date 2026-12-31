@@ -41,8 +41,8 @@ interface IJuryBeacons {
  *   - M+ / T+ promotion (item 14): the commit phase closes at the M+-th commit, or once the round's T+
  *     has passed since the draw with at least M commits. M+ = K - max(1, (K-M)/2), never below M: the
  *     round goes on without half its spare seats, and without one at least, so a jury with one spare
- *     (6/5) does not wait the whole T+ for one slow seat. A round's T+ is the owner's tPlus or a sixth
- *     of its own timeout, whichever is longer: a class that asks for a long timeout has slow honest
+ *     (6/5) does not wait the whole T+ for one slow seat. A round's T+ is the owner's tPlus or its own
+ *     timeout / tPlusDivisor (6: a sixth), whichever is longer: a class that asks for a long timeout has slow honest
  *     evaluations, and a T+ sized for fast classes would close its commit phase on the first M. Closing records block C, and
  *     promote() draws M of all commits received from block C+2 with
  *     keccak256(aggId, "promote", blockhash(C+1)), so the arbiter that closes the phase cannot
@@ -263,8 +263,8 @@ contract ReputationAggregator is Ownable, ReentrancyGuardTransient, Pausable {
     uint8 public promoteRewardFees = 1;        // promote() caller's reward, so third parties call it
     uint40 public requesterDrawPriority = 30;  // seconds in which only the requester earns the reward
     uint40 public tPlus = 155;                 // mean + 2 SD of honest commit latency (item 14, Oct-Nov 2026);
-                                               // a round's own T+ is this or timeout / T_PLUS_DIVISOR, the longer
-    uint40 public constant T_PLUS_DIVISOR = 6;
+                                               // a round's own T+ is this or timeout / tPlusDivisor, the longer
+    uint8 public tPlusDivisor = 6;             // owner setting, at least 2 (setTPlusDivisor)
     uint40 public revealWindow = 120;          // reveal time guaranteed after promotion (reveal p90 54 s)
     uint40 private constant DRAW_GRACE = 1 days; // no draw after this; the round can then only be cancelled
     /// @notice Largest revealWindow the owner may set (2 hours). promote() reads revealWindow live, so a
@@ -396,9 +396,9 @@ contract ReputationAggregator is Ownable, ReentrancyGuardTransient, Pausable {
         if (ex != 0) r.excluded = ex;
         r.minFee = uint96(minFee);
         r.timeout = j.timeout;
-        // the round's T+: the owner's, or a sixth of its timeout if that is longer (below the timeout
-        // either way: checkJury held timeout > tPlus); the draw adds its time
-        uint40 own = j.timeout / T_PLUS_DIVISOR;
+        // the round's T+: the owner's, or its timeout / tPlusDivisor if that is longer (below the timeout
+        // either way: checkJury held timeout > tPlus, and the divisor is at least 2); the draw adds its time
+        uint40 own = j.timeout / tPlusDivisor;
         r.windowEnd = own > tPlus ? own : tPlus;
         r.payload = payload;
         emit RequestFunded(aggId, msg.sender, fromCredit, msg.value);
@@ -1027,7 +1027,7 @@ contract ReputationAggregator is Ownable, ReentrancyGuardTransient, Pausable {
     ///         promote, beacons). Received minus the three credited amounts is refunded at the end.
     ///         Then the timing a consumer's view needs: the round deadline (0 until the draw; settle
     ///         is due after it), the commit window's end (0 until the draw, then the draw time plus the round's
-    ///         own T+: the owner's tPlus at the request, or a sixth of the round's timeout if longer), the commits received,
+    ///         own T+: the owner's tPlus at the request, or the round's timeout / tPlusDivisor if longer), the commits received,
     ///         and the request time (drawJury's 1-day limit and cancelUnsealed run from it).
     function getRoundInfo(bytes32 aggId)
         external
@@ -1090,11 +1090,18 @@ contract ReputationAggregator is Ownable, ReentrancyGuardTransient, Pausable {
     ///         round's draw repeat arbiters). Every request's timeout is also capped at one day
     ///         (AggregatorLib.MAX_TIMEOUT, whatever maxTimeout says): the keeper's unbonding period (at least
     ///         2 days) assumes a round settles within a day of its draw. A round's own T+ is tPlus or its
-    ///         timeout / T_PLUS_DIVISOR, whichever is longer, fixed at its request, so changing T+ never
+    ///         timeout / tPlusDivisor, whichever is longer, fixed at its request, so changing T+ never
     ///         strands a round in flight.
     function setLimits(uint8 maxJury_, uint40 maxTimeout_, uint40 tPlus_) external onlyOwner {
         if (maxJury_ == 0 || tPlus_ == 0 || maxTimeout_ <= tPlus_ || maxTimeout_ < AggregatorLib.MIN_TIMEOUT) revert InvalidConfig();
         (maxJury, maxTimeout, tPlus) = (maxJury_, maxTimeout_, tPlus_);
+    }
+
+    /// @notice The divisor of a round's own T+ (timeout / tPlusDivisor, or tPlus if that is longer). At least
+    ///         2, so that a round's T+ stays under its timeout. Rounds already requested keep their T+.
+    function setTPlusDivisor(uint8 divisor) external onlyOwner {
+        if (divisor < 2) revert InvalidConfig();
+        tPlusDivisor = divisor;
     }
 
     /// @notice Bonus factor in tenths (at most 200, 20 x the base fees), rounds settled per request, the per-call dispatch stipend

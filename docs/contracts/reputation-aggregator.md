@@ -56,7 +56,7 @@ The constructor sets these values, and [`deploy/03_config.js`](https://github.co
 |---------|---------|--------------|-------------|
 | Largest K a request may ask for | 50 | `maxJury()` | `setLimits` |
 | Longest round timeout a request may ask for (a timeout above 1 day is refused even if this allows it) | 7,200 s | `maxTimeout()` | `setLimits` |
-| T+, the shortest commit window after the draw; every timeout must exceed it and be at least 900 s. A round's own T+ is this or its timeout / `T_PLUS_DIVISOR()` (6), whichever is longer (900 s → 155, 1,800 → 300, 3,600 → 600, 7,200 → 1,200), fixed at its request | 155 s | `tPlus()` | `setLimits` |
+| T+, the shortest commit window after the draw; every timeout must exceed it and be at least 900 s. A round's own T+ is this or its timeout / `tPlusDivisor()` (6; the owner sets it with `setTPlusDivisor`, at least 2), whichever is longer (900 s → 155, 1,800 → 300, 3,600 → 600, 7,200 → 1,200), fixed at its request | 155 s | `tPlus()` | `setLimits` |
 | Bonus factor, in tenths (bonus = the juror's paid fee × factor / 10 × K / P, so a round's P bonuses total factor / 10 × its K base fees) | 10 (= 1.0) | `bonusFactor()` | `setParams` |
 | Highest per-arbiter fee a request can offer (the fee ceiling) | 0.0004 ETH | `maxOracleFee()` | `setParams` |
 | Spread floor for the quality classes, on the 0..1,000,000 score scale | 30,000 | `spreadFloor()` | `setParams` |
@@ -164,7 +164,7 @@ The request reverts with `BadJury()` (from `AggregatorLib.checkJury`) unless all
 - `tPlus()` < timeout ≤ `maxTimeout()` (155 s < timeout ≤ 7,200 s);
 - timeout ≤ 1 day (86,400 s, `AggregatorLib.MAX_TIMEOUT`), whatever `maxTimeout()` says: the keeper's unbonding period (at least 2 days) assumes a round settles within a day of its draw.
 
-The round's T+ is fixed at the request, as the `tPlus()` its timeout was checked against or a sixth of its timeout, whichever is longer: a later `setLimits` that changes T+ does not change this round's commit window.
+The round's T+ is fixed at the request, as the `tPlus()` its timeout was checked against or its timeout / `tPlusDivisor()`, whichever is longer: a later `setLimits` or `setTPlusDivisor` does not change this round's commit window.
 
 The timeout is not the last moment a result can come. A commit phase that closes in the timeout's last seconds gets 30 s to be promoted, and promoted arbiters always get `revealWindow()` (120 s) to reveal, so a round can run to **draw + timeout + 150 s** (a 900 s round: 1,050 s). A round promoted more than 120 s before its timeout ends by draw + timeout. `getRoundInfo(aggId).deadline` is the round's own deadline, with any extension in it: wait on that, not on the timeout.
 
@@ -371,6 +371,9 @@ The owner has no function that takes ETH out of the contract. The only code that
 // A maxTimeout_ above one day is accepted, but checkJury caps every request's timeout at
 // one day (AggregatorLib.MAX_TIMEOUT), so no request can use more
 function setLimits(uint8 maxJury_, uint40 maxTimeout_, uint40 tPlus_) external onlyOwner
+
+// The divisor of a round's own T+ (timeout / tPlusDivisor, or tPlus if longer). At least 2, else InvalidConfig()
+function setTPlusDivisor(uint8 divisor) external onlyOwner
 
 // Bonus factor in tenths (at most 200), rounds settled per request (any value; 0 turns settlement by
 // requests off), the dispatch stipend (100,000 to 2,000,000 gas), the spread floor (at most 1e12, the reveal cap)

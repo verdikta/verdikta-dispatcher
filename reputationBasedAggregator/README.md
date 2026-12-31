@@ -184,7 +184,7 @@ timeout), so one deployment serves every class. Local networks get a `MockLinkTo
   slots, not arbiters.
 - **The jury is the request's** (`requestAIEvaluationWithApproval(…, withBeacons, jury)`, with
   `jury = (K, M, N, P, timeout)`; `getJury(aggId)` reads it back). The owner bounds it with
-  `setLimits(maxJury, maxTimeout, tPlus)`; `checkJury` also caps every timeout at one day
+  `setLimits(maxJury, maxTimeout, tPlus)` and `setTPlusDivisor(divisor)`; `checkJury` also caps every timeout at one day
   (`AggregatorLib.MAX_TIMEOUT`), whatever `maxTimeout` says, since the keeper's 2-day unbonding
   assumes a round settles within a day of its draw. A round keeps the T+ of its request (held in
   `windowEnd` until the draw, which adds the draw time), so raising T+ cannot push a pending round's

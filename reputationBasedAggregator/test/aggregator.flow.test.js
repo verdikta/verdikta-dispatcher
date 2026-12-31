@@ -1269,7 +1269,7 @@ describe("ReputationAggregator flow (items 14, 9 and 11)", function () {
     });
 
     it("a round's T+ is the owner's or a sixth of its timeout, whichever is longer (TODO next iteration, item 4)", async () => {
-      expect(await agg.T_PLUS_DIVISOR()).to.equal(6n);
+      expect(await agg.tPlusDivisor()).to.equal(6n);
       const windowOf = async (timeout) => {
         drv.jury = H.jury(8, 5, 4, 3, timeout);
         const r = await drv.requestOnly();
@@ -1286,6 +1286,24 @@ describe("ReputationAggregator flow (items 14, 9 and 11)", function () {
       expect((await windowOf(1800)).own).to.equal(400n);
       expect((await windowOf(3600)).own).to.equal(600n);
       await agg.setLimits(50, 7200, 155);
+
+      // the divisor is the owner's: at least 2, and a round already requested keeps its T+
+      await expect(agg.connect(requester).setTPlusDivisor(4)).to.be.revertedWithCustomError(agg, "OwnableUnauthorizedAccount");
+      for (const bad of [0, 1]) await expect(agg.setTPlusDivisor(bad)).to.be.revertedWithCustomError(agg, "InvalidConfig");
+      drv.jury = H.jury(8, 5, 4, 3, 3600);
+      const before = await drv.requestOnly();
+      await agg.setTPlusDivisor(4);
+      expect(await agg.tPlusDivisor()).to.equal(4n);
+      const rcBefore = await drv.draw(before);
+      const tBefore = BigInt((await ethers.provider.getBlock(rcBefore.blockNumber)).timestamp);
+      expect((await agg.getRoundInfo(before.aggId)).windowEnd - tBefore).to.equal(600n);
+      expect((await windowOf(3600)).own).to.equal(900n);
+      expect((await windowOf(900)).own).to.equal(225n);
+      await agg.setTPlusDivisor(2);
+      expect((await windowOf(900)).own).to.equal(450n);
+      await agg.setTPlusDivisor(255);
+      expect((await windowOf(7200)).own).to.equal(155n);
+      await agg.setTPlusDivisor(6);
 
       // a slow class: M commits in after the owner's T+ but before the round's own do not close the phase
       const { r } = await windowOf(3600);

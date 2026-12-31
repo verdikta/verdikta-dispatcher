@@ -311,7 +311,8 @@ The constructor sets the defaults; `deploy/03_config.js` sets the request bounds
 | `drawRewardFees` | 2 | `setRewards(drawFees, priority, promoteFees, revealWindow)` | Draw reward, in multiples of eff. Stored per round |
 | `requesterDrawPriority` | 30 s | `setRewards(...)` | Seconds in which only the requester earns the draw reward |
 | `promoteRewardFees` | 1 | `setRewards(...)` | Promote reward, in multiples of eff. Stored per round |
-| `maxJury`, `maxTimeout`, `tPlus` | 50, 7,200 s, 155 s | `setLimits(maxJury, maxTimeout, tPlus)` | Bounds on the request's jury; no timeout may exceed 1 day, whatever `maxTimeout` says. A round's own T+ is `tPlus` or its timeout / 6 (`T_PLUS_DIVISOR`), whichever is longer |
+| `maxJury`, `maxTimeout`, `tPlus` | 50, 7,200 s, 155 s | `setLimits(maxJury, maxTimeout, tPlus)` | Bounds on the request's jury; no timeout may exceed 1 day, whatever `maxTimeout` says. A round's own T+ is `tPlus` or its timeout / `tPlusDivisor`, whichever is longer |
+| `tPlusDivisor` | 6 | `setTPlusDivisor(divisor)` | The divisor of a round's own T+; at least 2. Rounds already requested keep their T+ |
 
 There is no treasury setting: `setContracts(keeper, beacons)` takes only the keeper and the beacon contract, and the forfeits go to the committers or the arbiter pool. The pool's share per draw (1/8) and the keeper call's gas cap (80,000) are constants in `AggregatorLib`.
 

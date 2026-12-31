@@ -20,7 +20,8 @@ release is in `TODO-LONGTERM.md`.
 
 ### In the source, waiting for the redeployment
 From "Next contract iteration":
-- Items 1 to 4: the 7,200 s round, the bonus scaled by the jury, M+ and T+.
+- Items 1 to 4: the 7,200 s round, the bonus scaled by the jury, M+ and T+ (its divisor an owner
+  setting, `setTPlusDivisor`, since 2026-12-31).
 - Item 5: the exclusion tag word (a Jumbo draw with excluded classes fits under the gas cap again).
 - Item 6: pause from the node's keys with `ArbiterPaused` and `pauseOf`; in the arbiter, the
   readiness check (its pause job is written and not installed).
@@ -77,10 +78,10 @@ From "Next contract iteration":
 - The round-liveness check below, on the exact code to be deployed, and the review and audit.
 - The "Testnet" and "Measurements" lists below.
 
-### Sizes on 2026-12-29 (runtime bytes; the limit is 24,576)
+### Sizes on 2026-12-31 (runtime bytes; the limit is 24,576)
 | Contract | Bytes | Free |
 |---|---|---|
-| `ReputationAggregator` | 23,138 | 1,438 |
+| `ReputationAggregator` | 23,287 | 1,289 |
 | `ReputationKeeper` | 22,630 | 1,946 |
 | `ReputationKeeperLens` | 5,110 | 19,466 |
 | `JuryBeacons` | 4,445 | 20,131 |
@@ -386,6 +387,11 @@ Changes to make at the next redeployment of the v2 contracts. Nothing here is im
    - **In the source since 2026-12-24**, with tests; not deployed. The divisor is a public constant,
      `T_PLUS_DIVISOR` = 6 (my choice, to keep code size: 1,648 bytes left); an owner setting is
      still open. The consumers above are not changed.
+   - **Owner decision 2026-12-31: the divisor is an owner setting.** In the source since
+     2026-12-31, with a test; not deployed: `tPlusDivisor()` (default 6) replaces the constant
+     `T_PLUS_DIVISOR()`, and the owner sets it with `setTPlusDivisor(divisor)`, at least 2 so that a
+     round's T+ stays under its timeout. A round keeps the T+ of its request. The aggregator is
+     23,287 B (1,289 left).
 
 5. **A Jumbo draw with excluded classes can exceed the per-transaction gas cap: make the exclusion
    check one storage read** (found 2026-12-17; direction decided 2026-12-17, to revisit before the
