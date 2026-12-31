@@ -56,9 +56,9 @@ From "Next contract iteration":
 
 ### Open and buildable now
 - Item 6, remaining: install the arbiter's pause job once the new keeper is deployed, and run it on
-  a node; decide whether a paused arbiter's seat is skipped in scoring (now: scored as ever).
-  The other open point of item 6 is decided (2026-12-31): a panel with a model missing is ready,
-  and the arbiter answers with the models that are available.
+  a node. Both open points of item 6 are decided (2026-12-31): a panel with a model missing is
+  ready, and the arbiter answers with the models that are available; a paused arbiter's seat
+  without a commit stays scored like any missed commit.
 
 ### Waiting for an owner decision
 - Item 15: pay or remove the unpaid keeper steps (`sealSeed`, `closeCommits`); each option changes
@@ -539,9 +539,8 @@ Changes to make at the next redeployment of the v2 contracts. Nothing here is im
        answers), for a stop without the 60 s wait. No new power for a stolen node key: it can
        freeze the arbiter already by not answering.
      - An event for `setPaused`, so that a deliberate stop can be told from an outage.
-     - To decide: an arbiter paused at a round's deadline that did not commit is skipped, as a
-       frozen one is. It adds no dodge (not answering the draw's call gives the same), but it
-       changes the scoring rules.
+     - Decided 2026-12-31 (owner), not taken: an arbiter paused at a round's deadline that did
+       not commit is skipped, as a frozen one is. See the decision below.
    - Not taken: the owner's key on the server so that the software can pause (that key holds the
      stake, the earnings and the exit).
    - **In the source since 2026-12-29, not deployed. Contracts** (`test/keeper.pause.test.js`):
@@ -550,8 +549,14 @@ Changes to make at the next redeployment of the v2 contracts. Nothing here is im
      pausing again, stays until the owner lifts it, so a stolen node key cannot put back an
      arbiter its owner stopped. Every call emits `ArbiterPaused(key, paused, by, byNode)`, and
      the lens has `pauseOf(key)` returning `(paused, since, byNode)`. A stranger still gets
-     `NotArbiterOwner`. Scoring is unchanged: a paused arbiter's seats are scored as ever (the
-     "to decide" above stays open; this is the default I took, not an owner decision). Keeper
+     `NotArbiterOwner`. Scoring is unchanged: a paused arbiter's seats are scored as ever.
+     **Owner decision 2026-12-31: it stays so; a paused arbiter's seat without a commit is
+     scored like any missed commit.** Skipping it would give a free decline to an arbiter that
+     does not want to answer (drawn, then paused before the deadline), against the decision of
+     2026-12-02 that declined seats keep the -400. The cost accepted: an arbiter that loses its
+     models while holding a seat loses 50 points for that round (400 when the round fails with
+     at least half of K committed), once per outage. The freeze still skips such a seat
+     (`OutcomeSkippedFrozen`); whether to close that is a separate question, not raised. Keeper
      22,630 B (1,946 left), lens 5,110 B.
    - **In the arbiter's source since 2026-12-29** (the arbiter repository, `beacon`):
      - `external-adapter/src/health/readiness.js`: the AI Node answers (`GET /api/health` every
